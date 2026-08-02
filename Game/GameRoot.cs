@@ -199,6 +199,7 @@ namespace GameProject {
 
         void HandleInput(Layout layout) {
             _selection.Prune(_world);
+            SettleCarried();
             if (_world.IsOver) return;
 
             Hex hex = layout.Pick(Mouse);
@@ -248,6 +249,26 @@ namespace GameProject {
                 if (_dragMoved) Place(hex, onBoard);
                 else _mode = Drag.Held;
             }
+        }
+
+        /// <summary>
+        /// A tower is held only while the drag says so. Recalling a control group, or anything
+        /// else that swapped the selection out from under a held tower, used to leave it held for
+        /// the rest of the run. Repairing the invariant here covers every such path at once
+        /// rather than one at a time.
+        /// </summary>
+        void SettleCarried() {
+            bool holding = _mode is Drag.Carrying or Drag.Held;
+
+            // A lane going live shoves whatever is standing on it, held or not, so the board can
+            // take a tower out of your hand. The drag ends there instead of undoing the shove.
+            if (holding && _selection.Towers.Any(t => !t.Carried)) {
+                _mode = Drag.None;
+                holding = false;
+            }
+
+            if (holding) return;
+            foreach (Tower t in _world.Towers) t.Release();
         }
 
         void OnPress(Layout layout, Hex hex, bool onBoard, bool shift) {

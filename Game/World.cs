@@ -108,9 +108,14 @@ namespace GameProject {
             }
         }
 
+        /// <summary>
+        /// Held counts as present. A tower keeps firing and keeps standing on its hex until it
+        /// actually goes somewhere, so hiding it here made a tower that stayed held by mistake
+        /// impossible to click and impossible to shove, which is a tower you can never get back.
+        /// </summary>
         public Tower? TowerAt(Hex h) {
             foreach (Tower t in Towers) {
-                if (!t.Carried && t.At == h) return t;
+                if (t.At == h) return t;
             }
             return null;
         }
@@ -402,7 +407,9 @@ namespace GameProject {
         /// hex. Nothing silently stops working, and the shove counts as landing.</summary>
         void ShoveOffLane(Lane lane) {
             foreach (Tower t in Towers) {
-                if (t.Carried || !lane.Contains(t.At)) continue;
+                // A held tower is still standing on the hex, so the lane moves it too and the
+                // shove takes it out of the player's hand.
+                if (!lane.Contains(t.At)) continue;
                 Hex to = NearestFree(t.At, t);
                 Vector2 from = t.Axial;
                 t.Shove(to);

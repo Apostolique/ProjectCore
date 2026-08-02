@@ -101,10 +101,11 @@ namespace GameProject {
 
         readonly Mods _mods = mods;
 
-        public void PickUp() {
-            Carried = true;
-            HasTarget = false;
-        }
+        public void PickUp() => Carried = true;
+
+        /// <summary>Puts it down where it already is, with no settle and no Overcharge, for when
+        /// the interaction that was holding it went away rather than finished.</summary>
+        public void Release() => Carried = false;
 
         /// <summary>Landing is what grants Overcharge, whether you placed it there or something
         /// shoved it there. Only a landing that crossed real ground counts.</summary>
