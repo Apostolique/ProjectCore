@@ -72,16 +72,30 @@ namespace GameProject {
 
             float dt = (float)gameTime.ElapsedGameTime.TotalSeconds;
             Layout layout = CurrentLayout();
+            Viewport view = GraphicsDevice.Viewport;
 
-            if (KeyboardCondition.Pressed(Keys.Escape) && _mode == Drag.None && !_selection.Any) Exit();
-            if (KeyboardCondition.Pressed(Keys.R)) Restart();
-            if (KeyboardCondition.Pressed(Keys.Space)) _paused = !_paused;
+            Net.PollEvents();
+            if (Net.TakeMatchStarted()) Restart();
 
-            HandleFocus(dt);
-            HandleInput(layout);
+            if (KeyboardCondition.Pressed(Keys.O)) _lobby.Toggle();
+            _lobby.Update(view.Width, view.Height, Mouse, MouseCondition.Pressed(MouseButton.LeftButton));
 
-            float scale = _paused || _world.IsOver ? 0f : (_slow ? SlowScale : 1f);
+            if (!_lobby.IsOpen) {
+                if (KeyboardCondition.Pressed(Keys.Escape) && _mode == Drag.None && !_selection.Any) Exit();
+                if (KeyboardCondition.Pressed(Keys.R)) Restart();
+                if (KeyboardCondition.Pressed(Keys.Space)) _paused = !_paused;
+
+                HandleFocus(dt);
+                HandleInput(layout);
+            } else {
+                _slow = false;
+            }
+
+            float scale = _paused || _lobby.IsOpen || _world.IsOver ? 0f : (_slow ? SlowScale : 1f);
             _world.Update(dt * scale);
+
+            // Throttled to about 2 Hz inside Net, and skipped entirely when nothing changed.
+            Net.SendState(_world.Cores.Count(c => c.Alive), _world.Wave, _world.Score);
 
             PlayAudio();
             _assets.Duck = _slow ? 0.55f : 1f;
@@ -101,6 +115,7 @@ namespace GameProject {
             Hud.Draw(_sb, _assets.Font, _world, layout,
                 new HudState(_focus, _paused, _slow, Hovered(layout),
                     _mode is Drag.Carrying or Drag.Held ? _selection.Primary : null));
+            _lobby.Draw(_sb, _assets.Font, GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
             _sb.End();
 
             base.Draw(gameTime);
@@ -351,6 +366,7 @@ namespace GameProject {
         }
 
         readonly Selection _selection = new();
+        readonly Lobby _lobby = new();
         readonly Dictionary<int, Hex> _origins = [];
         Drag _mode = Drag.None;
         Hex _anchor;
