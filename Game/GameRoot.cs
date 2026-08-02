@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Apos.Input;
 using Apos.Shapes;
 using Apos.Tweens;
@@ -15,6 +17,7 @@ namespace GameProject {
         /// <summary>Pixels the mouse has to travel before a press counts as a drag rather than
         /// a click, which is what lets one code path serve both.</summary>
         const float DragSlop = 6f;
+        const float DoubleClickTime = 0.35f;
 
         public GameRoot() {
             _graphics = new GraphicsDeviceManager(this) {
@@ -61,7 +64,7 @@ namespace GameProject {
             float dt = (float)gameTime.ElapsedGameTime.TotalSeconds;
             Layout layout = CurrentLayout();
 
-            if (KeyboardCondition.Pressed(Keys.Escape) && _carried == null && !_world.IsOver) Exit();
+            if (KeyboardCondition.Pressed(Keys.Escape) && _mode == Drag.None && !_selection.Any) Exit();
             if (KeyboardCondition.Pressed(Keys.R)) Restart();
             if (KeyboardCondition.Pressed(Keys.Space)) _paused = !_paused;
 
@@ -87,7 +90,8 @@ namespace GameProject {
             _sb.Begin();
             _view.Draw(_sb, _assets.Font, _world, layout);
             Hud.Draw(_sb, _assets.Font, _world, layout,
-                new HudState(_focus, _paused, _slow, Hovered(layout), _carried));
+                new HudState(_focus, _paused, _slow, Hovered(layout),
+                    _mode is Drag.Carrying or Drag.Held ? _selection.Primary : null));
             _sb.End();
 
             base.Draw(gameTime);
@@ -122,7 +126,9 @@ namespace GameProject {
         void Restart() {
             _world = new World(Environment.TickCount);
             _view = new WorldView();
-            _carried = null;
+            _selection.Clear();
+            _origins.Clear();
+            _mode = Drag.None;
             _paused = false;
             _focus = 1f;
         }
@@ -137,76 +143,131 @@ namespace GameProject {
         }
 
         void HandleInput(Layout layout) {
+            _selection.Prune(_world);
             if (_world.IsOver) return;
 
             Hex hex = layout.Pick(Mouse);
             bool onBoard = World.InBounds(hex);
+            bool shift = KeyboardCondition.Held(Keys.LeftShift) || KeyboardCondition.Held(Keys.RightShift);
+            bool ctrl = KeyboardCondition.Held(Keys.LeftControl) || KeyboardCondition.Held(Keys.RightControl);
+
+            HandleGroups(ctrl);
 
             if (KeyboardCondition.Pressed(Keys.Q)) Retype(hex, TowerKind.Shotgun);
             if (KeyboardCondition.Pressed(Keys.W)) Retype(hex, TowerKind.Sniper);
             if (KeyboardCondition.Pressed(Keys.E)) Retype(hex, TowerKind.Flamethrower);
 
-            if (MouseCondition.Pressed(MouseButton.RightButton) && _carried == null && onBoard) {
+            if (MouseCondition.Pressed(MouseButton.RightButton) && _mode == Drag.None && onBoard) {
                 Tower? t = _world.TowerAt(hex);
                 if (t != null) Retype(hex, (TowerKind)(((int)t.Kind + 1) % 3));
             }
 
-            if (KeyboardCondition.Pressed(Keys.Escape) && _carried != null) {
-                _carried.Land(_carriedFrom);
-                _carried = null;
+            if (KeyboardCondition.Pressed(Keys.Escape)) {
+                if (_mode is Drag.Carrying or Drag.Held) _selection.Cancel(_world, _origins);
+                _mode = Drag.None;
+                _selection.Clear();
                 return;
             }
 
             if (MouseCondition.Pressed(MouseButton.LeftButton)) {
-                _pressAt = Mouse;
-                _dragMoved = false;
-
-                if (_carried == null) {
-                    Tower? t = onBoard ? _world.TowerAt(hex) : null;
-                    if (t != null && t.Stun <= 0f) {
-                        _carried = t;
-                        _carriedFrom = t.At;
-                        t.PickUp();
-                        _assets.Play(Sfx.Robot, 0.35f);
-                    }
-                } else {
-                    TryPlace(hex, onBoard);
-                }
+                OnPress(layout, hex, onBoard, shift);
                 return;
             }
-
-            if (_carried == null) return;
 
             if (MouseCondition.Held(MouseButton.LeftButton) && Vector2.Distance(_pressAt, Mouse) > DragSlop) {
                 _dragMoved = true;
             }
 
-            // A release that never moved leaves the tower in hand, so click-then-click works the
+            if (!MouseCondition.Released(MouseButton.LeftButton)) return;
+
+            if (_mode == Drag.Boxing) {
+                if (_dragMoved) _selection.Box(_world, layout, _pressAt, Mouse, shift);
+                else if (!shift) _selection.Clear();
+                _mode = Drag.None;
+                return;
+            }
+
+            // A release that never moved leaves the towers in hand, so click-then-click works the
             // same as a drag and touch gets both for free.
-            if (MouseCondition.Released(MouseButton.LeftButton) && _dragMoved) {
-                if (!TryPlace(hex, onBoard)) {
-                    _carried.Land(_carriedFrom);
-                    _carried = null;
-                }
+            if (_mode == Drag.Carrying) {
+                if (_dragMoved) Place(hex, onBoard);
+                else _mode = Drag.Held;
             }
         }
 
-        bool TryPlace(Hex hex, bool onBoard) {
-            if (_carried == null) return false;
-            if (!onBoard || !_world.CanPlace(hex, _carried)) {
-                _assets.Play(Sfx.Error, 0.25f);
-                return false;
+        void OnPress(Layout layout, Hex hex, bool onBoard, bool shift) {
+            _pressAt = Mouse;
+            _dragMoved = false;
+
+            if (_mode == Drag.Held) {
+                Place(hex, onBoard);
+                return;
             }
 
-            _carried.Land(hex);
-            _world.Events.Add(new SimEvent(SimEventKind.TowerLanded, _carried.Axial, Id: _carried.Id));
+            Tower? t = onBoard ? _world.TowerAt(hex) : null;
+
+            if (t == null) {
+                _mode = Drag.Boxing;
+                return;
+            }
+
+            if (shift) {
+                _selection.Toggle(t);
+                _mode = Drag.None;
+                return;
+            }
+
+            // Double clicking a tower takes every tower of that type, so retuning all the snipers
+            // is two inputs.
+            if (_lastClicked == t && _elapsed - _lastClickAt < DoubleClickTime) {
+                _selection.OfKind(_world, t.Kind);
+                _mode = Drag.None;
+                _lastClicked = null;
+                return;
+            }
+            _lastClicked = t;
+            _lastClickAt = _elapsed;
+
+            if (!_selection.Contains(t)) _selection.Set(t);
+            if (_selection.Towers.Any(x => x.Stun > 0f)) return;
+
+            _anchor = t.At;
+            _origins.Clear();
+            foreach (Tower s in _selection.Towers) _origins[s.Id] = s.At;
+            _selection.PickUp();
+            _mode = Drag.Carrying;
+            _assets.Play(Sfx.Robot, 0.35f);
+        }
+
+        void Place(Hex hex, bool onBoard) {
+            if (!onBoard) {
+                _selection.Cancel(_world, _origins);
+                _assets.Play(Sfx.Error, 0.25f);
+                _mode = Drag.None;
+                return;
+            }
+
+            _selection.MoveTo(_world, _anchor, hex);
             _assets.Play(Sfx.Ice, 0.3f);
-            _carried = null;
-            return true;
+            _mode = Drag.None;
+        }
+
+        void HandleGroups(bool ctrl) {
+            for (int slot = 1; slot <= Selection.Groups; slot++) {
+                if (!KeyboardCondition.Pressed(Keys.D0 + slot)) continue;
+                if (ctrl) _selection.Bind(slot);
+                else _selection.Recall(slot, _world);
+            }
         }
 
         void Retype(Hex hex, TowerKind kind) {
-            Tower? t = _carried ?? (World.InBounds(hex) ? _world.TowerAt(hex) : null);
+            if (_selection.Any) {
+                _selection.Retype(_world, kind);
+                _assets.Play(Sfx.Robot, 0.4f);
+                return;
+            }
+
+            Tower? t = World.InBounds(hex) ? _world.TowerAt(hex) : null;
             if (t == null || t.Kind == kind) return;
 
             t.Retype(kind);
@@ -260,8 +321,21 @@ namespace GameProject {
         World _world = null!;
         WorldView _view = null!;
 
-        Tower? _carried;
-        Hex _carriedFrom;
+        enum Drag {
+            None,
+            /// The button is down and the selection is in hand.
+            Carrying,
+            /// Picked up by a click that never moved, waiting for the click that puts it down.
+            Held,
+            Boxing,
+        }
+
+        readonly Selection _selection = new();
+        readonly Dictionary<int, Hex> _origins = [];
+        Drag _mode = Drag.None;
+        Hex _anchor;
+        Tower? _lastClicked;
+        float _lastClickAt;
         Vector2 _pressAt;
         bool _dragMoved;
         bool _paused;
