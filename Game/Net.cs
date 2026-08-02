@@ -4,19 +4,6 @@ using Apos.Tweens;
 
 namespace GameProject {
     /// <summary>
-    /// What one spend of the Send meter drops on the other board. A lane is pressure on the
-    /// map, a pack is pressure on one counter, so the two spends ask different questions.
-    /// </summary>
-    public enum SendKind {
-        /// <summary>One more lane to defend.</summary>
-        Lane,
-        Swarm,
-        Armored,
-        Shielded,
-        Boss,
-    }
-
-    /// <summary>
     /// The one seam the game talks to for online play. Everything goes through a relay, so a
     /// desktop player and a browser player are in the same pool and neither needs a reachable
     /// address. The relay never reads a game message, it only forwards it to the other seat.

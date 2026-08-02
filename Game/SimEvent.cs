@@ -18,6 +18,7 @@ namespace GameProject {
         NodeAppeared,
         NodeGone,
         UpgradeTaken,
+        SendArrived,
         WaveStart,
         WaveCleared,
         GameOver,
@@ -25,6 +26,21 @@ namespace GameProject {
 
     /// <summary>How well a hit landed, which is what tells the player they picked the right tower.</summary>
     public enum HitQuality { Weak, Normal, Good }
+
+    /// <summary>
+    /// What one spend of the Send meter drops on the other board. A lane is pressure on the map,
+    /// a pack is pressure on one counter, so the two spends ask different questions. It lives with
+    /// the simulation rather than with the transport, since <see cref="World.ReceiveSend"/> is what
+    /// gives it meaning and the relay only ever forwards the word.
+    /// </summary>
+    public enum SendKind {
+        /// <summary>One more lane to defend.</summary>
+        Lane,
+        Swarm,
+        Armored,
+        Shielded,
+        Boss,
+    }
 
     /// <summary>
     /// Something that happened this frame. The view diffs <see cref="World"/> for state that

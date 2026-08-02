@@ -263,6 +263,64 @@ namespace GameProject {
         /// <summary>Skipping is always available, so a run is never stuck behind a price.</summary>
         public void SkipOffer() => Offer.Clear();
 
+        /// <summary>Enemy pools this wave. One number, so a send lands at the strength of the
+        /// board it arrives on rather than the board it was sent from.</summary>
+        public float CurrentScale => MathF.Pow(HpScalePerWave, MathF.Max(0, Wave - 1));
+
+        /// <summary>
+        /// What a send costs. It comes out of the same Charge that buys upgrades, so every send is
+        /// an upgrade you did not take. One economy, two uses.
+        /// </summary>
+        public static int SendCost(SendKind kind) => kind switch {
+            SendKind.Swarm => 45,
+            SendKind.Armored => 80,
+            SendKind.Shielded => 80,
+            SendKind.Boss => 220,
+            _ => 140,
+        };
+
+        public bool CanSend(SendKind kind) => Charge >= SendCost(kind);
+
+        public bool SpendSend(SendKind kind) {
+            if (!CanSend(kind)) return false;
+            Charge -= SendCost(kind);
+            return true;
+        }
+
+        /// <summary>
+        /// Applies what the other player spent on you. A lane arrives telegraphed like any other,
+        /// so it is pressure you can read and pre-move for rather than a hit you cannot answer.
+        /// </summary>
+        public void ReceiveSend(SendKind kind) {
+            if (IsOver) return;
+
+            if (kind == SendKind.Lane) {
+                AddLane();
+                return;
+            }
+
+            MinionKind minion = kind switch {
+                SendKind.Swarm => MinionKind.Swarm,
+                SendKind.Armored => MinionKind.Armored,
+                SendKind.Shielded => MinionKind.Shielded,
+                _ => MinionKind.Boss,
+            };
+
+            List<Lane> live = Lanes.Where(l => l.Phase is LanePhase.Telegraph or LanePhase.Live or LanePhase.Draining).ToList();
+            if (live.Count == 0) {
+                AddLane();
+                live = Lanes.Where(l => l.Phase != LanePhase.Gone).ToList();
+                if (live.Count == 0) return;
+            }
+
+            Lane target = live[_rng.Next(live.Count)];
+            int count = minion == MinionKind.Boss ? 1 : 6;
+            float gap = minion == MinionKind.Swarm ? 0.22f : 0.9f;
+            for (int i = 0; i < count; i++) target.Enqueue(minion, gap, CurrentScale);
+
+            Events.Add(new SimEvent(SimEventKind.SendArrived, target.Start.Axial, count, Id: (int)minion));
+        }
+
         /// <summary>
         /// Towers arrive on their own as the cap grows. There is no buy verb: the budget is
         /// tight and retyping is free, so the only questions the game asks are which type each

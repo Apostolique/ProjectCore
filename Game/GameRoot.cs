@@ -76,9 +76,19 @@ namespace GameProject {
 
             Net.PollEvents();
             if (Net.TakeMatchStarted()) Restart();
+            foreach (SendKind kind in Net.TakeIncoming()) _world.ReceiveSend(kind);
 
             if (KeyboardCondition.Pressed(Keys.O)) _lobby.Toggle();
             _lobby.Update(view.Width, view.Height, Mouse, MouseCondition.Pressed(MouseButton.LeftButton));
+
+            if (!_lobby.IsOpen) {
+                SendKind? send = _sendBar.Update(_world, layout, view.Width, Mouse,
+                    MouseCondition.Pressed(MouseButton.LeftButton));
+                if (send != null && _world.SpendSend(send.Value)) {
+                    Net.Send(send.Value);
+                    _assets.Play(Sfx.Break, 0.4f);
+                }
+            }
 
             _upgrades.Track(Mouse);
             bool bought = false;
@@ -124,6 +134,7 @@ namespace GameProject {
             Hud.Draw(_sb, _assets.Font, _world, layout,
                 new HudState(_focus, _paused, _slow, Hovered(layout), carried,
                     cursor, carried != null && _world.CanPlace(cursor, carried)));
+            _sendBar.Draw(_sb, _assets.Font, _world, layout, GraphicsDevice.Viewport.Width);
             _upgrades.Draw(_sb, _assets.Font, _world, layout);
             _lobby.Draw(_sb, _assets.Font, GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
             _sb.End();
@@ -344,6 +355,7 @@ namespace GameProject {
         }
 
         void RecordRun() {
+            Net.SendOver(_world.Score);
             Scores.Add(new Run {
                 Wave = _world.Wave,
                 Score = _world.Score,
@@ -378,6 +390,7 @@ namespace GameProject {
         readonly Selection _selection = new();
         readonly Lobby _lobby = new();
         readonly UpgradePanel _upgrades = new();
+        readonly SendBar _sendBar = new();
         readonly Dictionary<int, Hex> _origins = [];
         Drag _mode = Drag.None;
         Hex _anchor;
