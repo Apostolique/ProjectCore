@@ -72,3 +72,7 @@ shot-*.png
 
 # Python bytecode from Tools/.
 __pycache__/
+
+# Relay worker dependencies.
+node_modules/
+.wrangler/
