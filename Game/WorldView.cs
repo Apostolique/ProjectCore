@@ -122,6 +122,7 @@ namespace GameProject {
             foreach (Lane l in world.Lanes) DrawLane(sb, shaken, l);
             foreach (Lane l in world.Lanes) DrawLaneFlow(sb, shaken, l);
             DrawShoveWarnings(sb, shaken, world);
+            foreach (Node n in world.Nodes) DrawNode(sb, shaken, n);
             foreach (Core c in world.Cores) DrawCore(sb, shaken, c);
             foreach (Tower t in world.Towers) DrawTower(sb, font, shaken, t);
             foreach (Minion m in world.Minions()) DrawMinion(sb, shaken, m);
@@ -307,6 +308,48 @@ namespace GameProject {
                         Layout.HexRotation, dash: DashStyle.FromCount(6, 0.5f, -_time * 0.5f, DashCap.Round));
                 }
             }
+        }
+
+        /// <summary>
+        /// A charge node. Its life is the ring closing around it, since the whole point is that it
+        /// is a window rather than an errand, and a node nobody is standing on has to look like
+        /// something being wasted. Held, it fills in and spins.
+        /// </summary>
+        void DrawNode(ShapeBatch sb, Layout layout, Node node) {
+            Vector2 at = layout.CenterOf(node.At);
+            float unit = layout.Unit;
+            float r = Layout.Apothem(layout.Size) * 0.56f;
+            bool held = node.Holder != null && node.Holder.Stun <= 0f;
+
+            // Running out reads as urgency rather than as a number, so the beat picks up as the
+            // ring closes.
+            float urgency = 1f - node.Fraction;
+            float pulse = 0.5f + 0.5f * MathF.Sin(_time * (5f + 7f * urgency));
+            Color hue = held ? TWColor.Emerald300 : TWColor.Teal300;
+
+            sb.FillCircleBlurred(at, r * (1.25f + 0.2f * pulse), hue * (held ? 0.5f : 0.28f), 20f * unit);
+
+            if (held) {
+                sb.FillCircle(at, r * 0.62f, new Gradient(
+                    at - new Vector2(0f, r), TWColor.Emerald200,
+                    at + new Vector2(0f, r), TWColor.Emerald500));
+            } else {
+                sb.BorderCircle(at, r * 0.62f, hue * 0.8f, 2.4f * unit);
+            }
+
+            // Three blades, turning only while it pays, so a node being mined is legible from
+            // across the board.
+            float spin = held ? _time * 2.2f : _time * 0.35f;
+            for (int i = 0; i < 3; i++) {
+                float a = spin + i * MathHelper.TwoPi / 3f;
+                Vector2 p = at + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r * 0.95f;
+                sb.FillCircle(p, r * 0.15f, hue * (held ? 1f : 0.6f));
+            }
+
+            // The gauge runs clockwise from the top and empties, so what is left is what is drawn.
+            float sweep = MathHelper.TwoPi * node.Fraction;
+            sb.FillArc(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + sweep, r * 1.18f, r * 0.09f,
+                Color.Lerp(TWColor.Red400, hue, node.Fraction));
         }
 
         /// <summary>

@@ -8,7 +8,11 @@ namespace GameProject {
         bool Paused,
         bool Slow,
         Tower? Hovered,
-        Tower? Carried);
+        Tower? Carried,
+        /// <summary>The hex under the cursor. A carried tower's <see cref="Tower.At"/> is still
+        /// where it was picked up from, since only landing moves it, so the preview rides this.
+        Hex? Cursor = null,
+        bool CursorValid = false);
 
     /// <summary>The overlay: what wave it is, how the cores are doing, and what the tower under
     /// the cursor answers. Drawn without the screen shake so the numbers stay readable.</summary>
@@ -21,7 +25,14 @@ namespace GameProject {
 
         public static void Draw(ShapeBatch sb, ShapeFont font, World world, Layout layout, HudState state) {
             Tower? focus = state.Carried ?? state.Hovered;
-            if (focus != null) DrawRange(sb, layout, focus, world);
+            // A carried tower previews from the cursor, since that is where it is about to be.
+            if (focus != null) {
+                Hex origin = state.Carried != null && state.Cursor != null ? state.Cursor.Value : focus.At;
+                DrawRange(sb, layout, focus, world, origin);
+                if (state.Carried != null && state.Cursor != null) {
+                    DrawPlacement(sb, layout, state.Cursor.Value, state.CursorValid);
+                }
+            }
 
             DrawTopStrip(sb, font, world, layout, state);
             DrawCores(sb, world, layout);
@@ -33,14 +44,14 @@ namespace GameProject {
 
         /// <summary>A real hex ring, since on hex the range is a ring and not a square box that
         /// disagrees with how things move.</summary>
-        static void DrawRange(ShapeBatch sb, Layout layout, Tower tower, World world) {
+        static void DrawRange(ShapeBatch sb, Layout layout, Tower tower, World world, Hex origin) {
             TowerStats s = tower.Current;
             float apothem = Layout.Apothem(layout.Size) * 0.9f;
             (_, _, Color glow) = WorldView.Palette(tower.Kind);
 
-            foreach (Hex h in tower.At.Within(s.MaxRange)) {
+            foreach (Hex h in origin.Within(s.MaxRange)) {
                 if (!World.InBounds(h)) continue;
-                int d = Hex.Distance(tower.At, h);
+                int d = Hex.Distance(origin, h);
                 if (d < s.MinRange) {
                     // The sniper's dead zone is a rule you only meet by losing a shot to it, so
                     // it is drawn as a hole rather than left looking like plain ground.
@@ -52,10 +63,23 @@ namespace GameProject {
                 sb.FillHexagon(layout.CenterOf(h), apothem, glow * 0.12f, 0f, Layout.HexRotation);
             }
 
-            foreach (Hex h in tower.At.Ring(s.MaxRange)) {
+            foreach (Hex h in origin.Ring(s.MaxRange)) {
                 if (!World.InBounds(h)) continue;
                 sb.BorderHexagon(layout.CenterOf(h), apothem, glow * 0.5f, 2f * layout.Unit, 0f, Layout.HexRotation);
             }
+        }
+
+        /// <summary>Where a carried tower would land, and whether it can. Red is the answer to
+        /// "why will it not go there", which the drag otherwise never gives.</summary>
+        static void DrawPlacement(ShapeBatch sb, Layout layout, Hex at, bool valid) {
+            if (!World.InBounds(at)) return;
+
+            Vector2 p = layout.CenterOf(at);
+            float apothem = Layout.Apothem(layout.Size) * 0.94f;
+            Color c = valid ? TWColor.Emerald300 : TWColor.Red400;
+
+            sb.FillHexagon(p, apothem, c * 0.22f, 0f, Layout.HexRotation);
+            sb.BorderHexagon(p, apothem, c * 0.9f, 3f * layout.Unit, 0f, Layout.HexRotation);
         }
 
         static void DrawTopStrip(ShapeBatch sb, ShapeFont font, World world, Layout layout, HudState state) {

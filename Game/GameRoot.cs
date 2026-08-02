@@ -119,9 +119,11 @@ namespace GameProject {
 
             _sb.Begin();
             _view.Draw(_sb, _assets.Font, _world, layout);
+            Tower? carried = _mode is Drag.Carrying or Drag.Held ? _selection.Primary : null;
+            Hex cursor = layout.Pick(Mouse);
             Hud.Draw(_sb, _assets.Font, _world, layout,
-                new HudState(_focus, _paused, _slow, Hovered(layout),
-                    _mode is Drag.Carrying or Drag.Held ? _selection.Primary : null));
+                new HudState(_focus, _paused, _slow, Hovered(layout), carried,
+                    cursor, carried != null && _world.CanPlace(cursor, carried)));
             _upgrades.Draw(_sb, _assets.Font, _world, layout);
             _lobby.Draw(_sb, _assets.Font, GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
             _sb.End();
