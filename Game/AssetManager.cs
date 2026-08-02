@@ -26,6 +26,7 @@ namespace GameProject {
         /// <summary>Pulls the music down under a boss. 1 is full, 0 is silent.</summary>
         public float Duck { get; set; } = 1f;
         public float MusicVolume { get; set; } = 0.32f;
+        public float SfxVolume { get; set; } = 0.8f;
 
         public AssetManager(ContentManager content) {
             Font = new ShapeFont(TitleContainer.OpenStream($"{content.RootDirectory}/Jura-Bold.ttf"));
@@ -62,7 +63,7 @@ namespace GameProject {
             cap.Count++;
 
             float pitch = (float)(_rng.NextDouble() * 2.0 - 1.0) * PitchVariation;
-            se.Play(Math.Clamp(volume, 0f, 1f), pitch, 0f);
+            se.Play(Math.Clamp(volume * SfxVolume, 0f, 1f), pitch, 0f);
         }
 
         public void SetTrack(Track track) => _wanted = track;

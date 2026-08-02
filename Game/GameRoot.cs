@@ -30,7 +30,13 @@ namespace GameProject {
             Content.RootDirectory = "Content";
             IsMouseVisible = true;
             Window.AllowUserResizing = true;
+
+            Settings = Store.Load("Settings.json", JsonContext.Default.Settings);
+            Scores = Store.Load("Scores.json", JsonContext.Default.Scores);
         }
+
+        public static Settings Settings { get; private set; } = new();
+        public static Scores Scores { get; private set; } = new();
 
         protected override void Initialize() {
             Capture.ReadSchedule();
@@ -53,7 +59,10 @@ namespace GameProject {
         protected override void LoadContent() {
             InputHelper.Setup(this);
             _sb = new ShapeBatch(GraphicsDevice);
-            _assets = new AssetManager(Content);
+            _assets = new AssetManager(Content) {
+                MusicVolume = Settings.MusicVolume,
+                SfxVolume = Settings.SfxVolume,
+            };
             _assets.SetTrack(Track.Break);
         }
 
@@ -300,12 +309,23 @@ namespace GameProject {
                         break;
                     case SimEventKind.GameOver:
                         _assets.SetTrack(Track.Abstract);
+                        RecordRun();
                         break;
                     case SimEventKind.WaveStart:
                         _assets.SetTrack(Track.Break);
                         break;
                 }
             }
+        }
+
+        void RecordRun() {
+            Scores.Add(new Run {
+                Wave = _world.Wave,
+                Score = _world.Score,
+                Kills = _world.Kills,
+                Date = DateTime.Now.ToString("yyyy-MM-dd"),
+            });
+            Store.Save("Scores.json", Scores, JsonContext.Default.Scores);
         }
 
         Tower? FindTower(int id) {
