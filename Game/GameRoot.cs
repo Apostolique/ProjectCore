@@ -40,6 +40,7 @@ namespace GameProject {
 
         protected override void Initialize() {
             Capture.ReadSchedule();
+            _unattended = Capture.Scheduled;
             _world = new World(Seed());
             _view = new WorldView();
 
@@ -88,6 +89,15 @@ namespace GameProject {
                     Net.Send(send.Value);
                     _assets.Play(Sfx.Break, 0.4f);
                 }
+            }
+
+            // An unattended capture run has nobody to answer the offer, and the offer now freezes
+            // the world, so it answers itself after long enough to have been photographed.
+            if (_unattended && _upgrades.IsOpen(_world)) {
+                _offerIdle += dt;
+                if (_offerIdle > 2.5f) _world.SkipOffer();
+            } else {
+                _offerIdle = 0f;
             }
 
             _upgrades.Track(Mouse);
@@ -402,5 +412,7 @@ namespace GameProject {
         bool _slow;
         float _focus = 1f;
         float _elapsed;
+        float _offerIdle;
+        bool _unattended;
     }
 }

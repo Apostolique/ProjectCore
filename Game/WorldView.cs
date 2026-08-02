@@ -420,11 +420,10 @@ namespace GameProject {
             (Color top, Color bottom, Color glow) = Palette(tower.Kind);
 
             if (tower.Carried) {
-                // The socket it left, so putting it back is a place you can see.
-                sb.BorderHexagon(at, full, glow * 0.45f, 2.4f * unit, full * 0.2f, Layout.HexRotation,
+                // Held for a move, though it keeps firing until it goes, so it draws as a tower
+                // in a ring rather than as an empty socket.
+                sb.BorderHexagon(at, full * 1.3f, glow * 0.55f, 2.4f * unit, full * 0.2f, Layout.HexRotation,
                     dash: DashStyle.FromCount(8, 0.5f, -_time * 0.6f, DashCap.Round));
-                sb.FillHexagon(at, full * 0.22f, glow * 0.4f, 0f, Layout.HexRotation);
-                return;
             }
 
             float pop = _towers.TryGetValue(tower.Id, out TowerAnim anim) ? anim.Pop.Value : 1f;

@@ -163,6 +163,11 @@ namespace GameProject {
             Events.Clear();
             if (Phase == WorldPhase.Over) return;
 
+            // A pick between waves is a reading decision, so nothing advances until it is
+            // resolved. The wave has already cleared by the time an offer exists, so there is
+            // nothing mid-flight to freeze and the breather still runs in full afterwards.
+            if (Offer.Count > 0) return;
+
             PhaseTime += dt;
 
             if (Phase == WorldPhase.Breather && PhaseTime >= BreatherTime) StartWave();

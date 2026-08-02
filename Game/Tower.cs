@@ -89,7 +89,10 @@ namespace GameProject {
             }
         }
 
-        public bool Idle => Carried || Stun > 0f || Retyping > 0f;
+        /// <summary>Being held is not idle. A tower keeps firing from where it stands until it
+        /// actually goes somewhere, so picking one up to think about a move costs nothing and the
+        /// only price of moving is the settle on the far end.</summary>
+        public bool Idle => Stun > 0f || Retyping > 0f;
         public bool IsOvercharged => Overcharge > 0f;
         public float OverchargeFraction => Math.Clamp(Overcharge / MathF.Max(_mods.OverchargeTime, 0.001f), 0f, 1f);
         public float CooldownFraction => Math.Clamp(1f - Cooldown / MathF.Max(Current.Cooldown, 0.001f), 0f, 1f);
@@ -134,8 +137,6 @@ namespace GameProject {
             if (Stun > 0f) Stun = MathF.Max(0f, Stun - dt);
             if (Retyping > 0f) Retyping = MathF.Max(0f, Retyping - dt);
 
-            // A carried tower does not charge, so moving costs the shot you had coming. Overcharge
-            // is what pays that back on landing.
             if (Idle) {
                 HasTarget = false;
                 return;

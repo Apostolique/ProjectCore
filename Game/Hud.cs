@@ -85,9 +85,13 @@ namespace GameProject {
         static void DrawTopStrip(ShapeBatch sb, ShapeFont font, World world, Layout layout, HudState state) {
             float size = 21f;
 
-            string left = world.Phase == WorldPhase.Breather
-                ? $"Wave {world.Wave + 1} in {world.BreatherRemaining:0.0}s"
-                : $"Wave {world.Wave}";
+            // An offer freezes the world, so a countdown would sit there not counting and read as
+            // a bug. Say what it is actually waiting for instead.
+            string left = world.Offer.Count > 0
+                ? $"Wave {world.Wave} cleared"
+                : world.Phase == WorldPhase.Breather
+                    ? $"Wave {world.Wave + 1} in {world.BreatherRemaining:0.0}s"
+                    : $"Wave {world.Wave}";
             sb.DrawString(font, left, new Vector2(20f, 7f), size,
                 world.Phase == WorldPhase.Breather ? TWColor.Sky200 : TWColor.Gray100);
 
