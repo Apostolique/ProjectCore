@@ -97,7 +97,7 @@ namespace GameProject {
                 if (bought) _assets.Play(Sfx.Ice, 0.5f);
             }
 
-            if (!_lobby.IsOpen && !_upgrades.IsOpen(_world)) {
+            if (!_lobby.IsOpen && !_upgrades.IsOpen(_world) && !_sendBar.Consumed) {
                 if (KeyboardCondition.Pressed(Keys.Escape) && _mode == Drag.None && !_selection.Any) Exit();
                 if (KeyboardCondition.Pressed(Keys.R)) Restart();
                 if (KeyboardCondition.Pressed(Keys.Space)) _paused = !_paused;

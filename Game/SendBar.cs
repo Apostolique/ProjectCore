@@ -24,6 +24,10 @@ namespace GameProject {
             _ => "lane",
         };
 
+        /// <summary>Whether the cursor is over the bar, so a click here does not also reach the
+        /// board behind it and start a box select.</summary>
+        public bool Consumed => _hover != null;
+
         /// <summary>Returns what to send this frame, if anything.</summary>
         public SendKind? Update(World world, Layout layout, float viewportWidth, Vector2 mouse, bool clicked) {
             _hover = null;
