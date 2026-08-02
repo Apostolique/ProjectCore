@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Apos.Shapes;
 using Apos.Tweens;
 using Microsoft.Xna.Framework;
@@ -68,6 +69,7 @@ namespace GameProject {
             _time += dt;
 
             SyncTowers(world);
+            SyncNodes(world);
             SyncLanes(world, dt);
             SyncCores(world, dt);
 
@@ -125,6 +127,9 @@ namespace GameProject {
             foreach (Node n in world.Nodes) DrawNode(sb, shaken, n);
             foreach (Core c in world.Cores) DrawCore(sb, shaken, c);
             foreach (Tower t in world.Towers) DrawTower(sb, font, shaken, t);
+            // Mining goes over the tower. A tower is wider than a node, so drawing the held state
+            // underneath it hid the entire mechanic.
+            foreach (Node n in world.Nodes) DrawMining(sb, font, shaken, n);
             foreach (Minion m in world.Minions()) DrawMinion(sb, shaken, m);
             DrawEffects(sb, font, shaken);
         }
@@ -316,41 +321,75 @@ namespace GameProject {
         /// something being wasted. Held, it fills in and spins.
         /// </summary>
         void DrawNode(ShapeBatch sb, Layout layout, Node node) {
+            // Held nodes are drawn over the tower instead, by DrawMining.
+            if (Mining(node)) return;
+
             Vector2 at = layout.CenterOf(node.At);
             float unit = layout.Unit;
             float r = Layout.Apothem(layout.Size) * 0.56f;
-            bool held = node.Holder != null && node.Holder.Stun <= 0f;
 
             // Running out reads as urgency rather than as a number, so the beat picks up as the
             // ring closes.
             float urgency = 1f - node.Fraction;
-            float pulse = 0.5f + 0.5f * MathF.Sin(_time * (5f + 7f * urgency));
-            Color hue = held ? TWColor.Emerald300 : TWColor.Teal300;
+            float pulse = 0.5f + 0.5f * MathF.Sin(_time * (4f + 8f * urgency));
+            Color hue = TWColor.Teal300;
 
-            sb.FillCircleBlurred(at, r * (1.25f + 0.2f * pulse), hue * (held ? 0.5f : 0.28f), 20f * unit);
+            // A ring travelling outward every second or so, which is the only thing on the board
+            // asking you to come somewhere rather than telling you what is happening.
+            float beacon = (_time * 0.9f) % 1f;
+            sb.BorderCircle(at, r * (0.7f + 1.5f * beacon), hue * (0.5f * (1f - beacon)), 2.2f * unit);
 
-            if (held) {
-                sb.FillCircle(at, r * 0.62f, new Gradient(
-                    at - new Vector2(0f, r), TWColor.Emerald200,
-                    at + new Vector2(0f, r), TWColor.Emerald500));
-            } else {
-                sb.BorderCircle(at, r * 0.62f, hue * 0.8f, 2.4f * unit);
-            }
+            sb.FillCircleBlurred(at, r * (1.2f + 0.25f * pulse), hue * 0.32f, 20f * unit);
+            sb.BorderCircle(at, r * 0.62f, hue * 0.85f, 2.6f * unit);
 
-            // Three blades, turning only while it pays, so a node being mined is legible from
-            // across the board.
-            float spin = held ? _time * 2.2f : _time * 0.35f;
+            float spin = _time * 0.4f;
             for (int i = 0; i < 3; i++) {
                 float a = spin + i * MathHelper.TwoPi / 3f;
-                Vector2 p = at + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r * 0.95f;
-                sb.FillCircle(p, r * 0.15f, hue * (held ? 1f : 0.6f));
+                sb.FillCircle(at + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r * 0.95f, r * 0.16f, hue * 0.7f);
             }
 
-            // The gauge runs clockwise from the top and empties, so what is left is what is drawn.
-            float sweep = MathHelper.TwoPi * node.Fraction;
-            sb.FillArc(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + sweep, r * 1.18f, r * 0.09f,
-                Color.Lerp(TWColor.Red400, hue, node.Fraction));
+            DrawNodeGauge(sb, layout, at, r * 1.18f, node.Fraction, hue);
         }
+
+        /// <summary>
+        /// A tower standing on a node, drawn over the top of it. Everything sits outside the
+        /// tower's own radius, since the tower is wider than the node and would otherwise cover
+        /// the whole thing.
+        /// </summary>
+        void DrawMining(ShapeBatch sb, ShapeFont font, Layout layout, Node node) {
+            if (!Mining(node)) return;
+
+            Vector2 at = layout.CenterOf(node.At);
+            float unit = layout.Unit;
+            float r = Layout.Apothem(layout.Size);
+            Color hue = TWColor.Emerald300;
+
+            sb.FillCircleBlurred(at, r * 1.15f, hue * 0.4f, 24f * unit);
+
+            // A ring of charge turning around the tower, well clear of its silhouette.
+            sb.BorderCircle(at, r * 1.12f, hue * 0.95f, 3.2f * unit, 0f, 1.5f,
+                DashStyle.FromCount(10, 0.55f, -_time * 1.6f, DashCap.Round));
+
+            // Motes climbing out of it, so the direction the charge is going is visible.
+            for (int i = 0; i < 5; i++) {
+                float phase = (_time * 0.9f + i * 0.2f) % 1f;
+                float a = i * MathHelper.TwoPi / 5f + _time * 0.7f;
+                Vector2 p = at + new Vector2(MathF.Cos(a) * r * 0.95f * (1f - phase * 0.55f),
+                                             MathF.Sin(a) * r * 0.35f - phase * r * 1.5f);
+                sb.FillCircleBlurred(p, r * 0.11f * (1f - phase), hue * (1f - phase), 8f * unit);
+            }
+
+            DrawNodeGauge(sb, layout, at, r * 1.34f, node.Fraction, hue);
+        }
+
+        /// <summary>The life left, clockwise from the top, so what is drawn is what is left.</summary>
+        static void DrawNodeGauge(ShapeBatch sb, Layout layout, Vector2 at, float radius, float fraction, Color hue) {
+            if (fraction <= 0.001f) return;
+            sb.FillArc(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + MathHelper.TwoPi * fraction,
+                radius, layout.Size * 0.05f, Color.Lerp(TWColor.Red400, hue, fraction));
+        }
+
+        static bool Mining(Node node) => node.Holder != null && node.Holder.Stun <= 0f;
 
         /// <summary>
         /// A reactor, not a hexagon: two hexes crossed into a twelve pointed housing around a lit
@@ -612,6 +651,16 @@ namespace GameProject {
                         sb.BorderHexagon(at, Layout.Apothem(layout.Size) * (0.8f + 0.6f * age), fx.Color * (k * k),
                             3f * unit, 0f, Layout.HexRotation);
                         break;
+
+                    case EffectKind.Charge: {
+                        // Rises out of the node, so mining pays in something you watch leave.
+                        string text = $"+{(int)fx.Amount}";
+                        float size = layout.Size * 0.42f;
+                        Vector2 m = font.MeasureString(text, size);
+                        Vector2 p = at - m / 2f - new Vector2(-fx.Drift * layout.Size, layout.Size * (0.6f + 1.3f * age));
+                        sb.DrawString(font, text, p, size, fx.Color * MathF.Min(1f, k * 2.2f));
+                        break;
+                    }
                 }
             }
         }
@@ -798,13 +847,37 @@ namespace GameProject {
             });
         }
 
+        /// <summary>Charge is a number in the corner going up, which is easy to miss while you are
+        /// looking at the board, so every few points floats off the node that earned them.</summary>
+        void SyncNodes(World world) {
+            const float Step = 5f;
+
+            foreach (Node n in world.Nodes) {
+                _mined.TryGetValue(n.At, out float paid);
+                while (n.Mined - paid >= Step) {
+                    paid += Step;
+                    Effect fx = new Effect {
+                        Kind = EffectKind.Charge, At = n.Axial, Amount = Step, Color = TWColor.Emerald200,
+                        Life = 1.1f, Max = 1.1f, Drift = (_effects.Count % 5 - 2) * 0.22f,
+                    };
+                    _effects.Add(fx);
+                }
+                _mined[n.At] = paid;
+            }
+
+            if (_mined.Count <= world.Nodes.Count) return;
+            _live.Clear();
+            foreach (Node n in world.Nodes) _live.Add(n.At);
+            foreach (Hex h in _mined.Keys.Where(h => !_live.Contains(h)).ToList()) _mined.Remove(h);
+        }
+
         void Add(EffectKind kind, Vector2 at, float amount, Color color, float life, Vector2 to = default) {
             _effects.Add(new Effect {
                 Kind = kind, At = at, To = to, Amount = amount, Color = color, Life = life, Max = life,
             });
         }
 
-        enum EffectKind { Damage, Muzzle, Burst, Shove }
+        enum EffectKind { Damage, Muzzle, Burst, Shove, Charge }
 
         struct Effect {
             public EffectKind Kind;
@@ -835,6 +908,9 @@ namespace GameProject {
         }
 
         readonly List<Effect> _effects = [];
+        /// <summary>Charge already floated off each node, so the popups do not repeat.</summary>
+        readonly Dictionary<Hex, float> _mined = [];
+        readonly HashSet<Hex> _live = [];
         readonly Dictionary<int, TowerAnim> _towers = [];
         readonly Dictionary<int, LaneAnim> _lanes = [];
         readonly Dictionary<int, CoreAnim> _cores = [];

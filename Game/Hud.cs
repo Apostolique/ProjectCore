@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Apos.Shapes;
 using Microsoft.Xna.Framework;
 
@@ -95,9 +96,18 @@ namespace GameProject {
             sb.DrawString(font, left, new Vector2(20f, 7f), size,
                 world.Phase == WorldPhase.Breather ? TWColor.Sky200 : TWColor.Gray100);
 
-            string right = $"{world.Kills} kills    {world.Score} pts    {(int)world.Charge} charge";
+            // Charge lights up while a node is paying, so the number in the corner and the tower
+            // out on the node read as the same event.
+            bool mining = world.Nodes.Any(n => n.Holder != null && n.Holder.Stun <= 0f);
+            string right = $"{world.Kills} kills    {world.Score} pts    ";
+            string charge = $"{(int)world.Charge} charge";
             Vector2 m = font.MeasureString(right, 17f);
-            sb.DrawString(font, right, new Vector2(layout.Origin.X + layout.BoardWidth - m.X, 10f), 17f, TWColor.Gray400);
+            Vector2 cm = font.MeasureString(charge, 17f);
+            float rx = layout.Origin.X + layout.BoardWidth - m.X - cm.X;
+
+            sb.DrawString(font, right, new Vector2(rx, 10f), 17f, TWColor.Gray400);
+            sb.DrawString(font, charge, new Vector2(rx + m.X, 10f), 17f,
+                mining ? TWColor.Emerald300 : TWColor.Gray400);
 
             // Focus reads as a bar that empties, so the cost of slow motion is visible while you
             // are spending it.
