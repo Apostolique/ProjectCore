@@ -13,12 +13,19 @@ namespace GameProject {
     /// <summary>The overlay: what wave it is, how the cores are doing, and what the tower under
     /// the cursor answers. Drawn without the screen shake so the numbers stay readable.</summary>
     public static class Hud {
+        /// <summary>Kinds in the order the strip lists them, weakest first, which is also the
+        /// order the waves teach them in.</summary>
+        static readonly MinionKind[] Kinds = [
+            MinionKind.Swarm, MinionKind.Armored, MinionKind.Shielded, MinionKind.Boss,
+        ];
+
         public static void Draw(ShapeBatch sb, ShapeFont font, World world, Layout layout, HudState state) {
             Tower? focus = state.Carried ?? state.Hovered;
             if (focus != null) DrawRange(sb, layout, focus, world);
 
             DrawTopStrip(sb, font, world, layout, state);
-            DrawCores(sb, font, world, layout);
+            DrawCores(sb, world, layout);
+            DrawIncoming(sb, font, world, layout);
             if (focus != null) DrawTowerInfo(sb, font, layout, focus);
             if (state.Paused) DrawBanner(sb, font, layout, "Paused", "space to resume");
             if (world.IsOver) DrawBanner(sb, font, layout, "The last core is gone", $"wave {world.Wave}, {world.Kills} kills, press R");
@@ -34,69 +41,145 @@ namespace GameProject {
             foreach (Hex h in tower.At.Within(s.MaxRange)) {
                 if (!World.InBounds(h)) continue;
                 int d = Hex.Distance(tower.At, h);
-                if (d < s.MinRange) continue;
-                sb.FillHexagon(layout.CenterOf(h), apothem, glow * 0.10f, 0f, Layout.HexRotation);
+                if (d < s.MinRange) {
+                    // The sniper's dead zone is a rule you only meet by losing a shot to it, so
+                    // it is drawn as a hole rather than left looking like plain ground.
+                    sb.FillHexagon(layout.CenterOf(h), apothem, TWColor.Red500 * 0.1f, 0f, Layout.HexRotation);
+                    sb.BorderHexagon(layout.CenterOf(h), apothem, TWColor.Red400 * 0.3f,
+                        1.4f * layout.Unit, 0f, Layout.HexRotation);
+                    continue;
+                }
+                sb.FillHexagon(layout.CenterOf(h), apothem, glow * 0.12f, 0f, Layout.HexRotation);
             }
 
             foreach (Hex h in tower.At.Ring(s.MaxRange)) {
                 if (!World.InBounds(h)) continue;
-                sb.BorderHexagon(layout.CenterOf(h), apothem, glow * 0.35f, 1.4f * layout.Unit, 0f, Layout.HexRotation);
+                sb.BorderHexagon(layout.CenterOf(h), apothem, glow * 0.5f, 2f * layout.Unit, 0f, Layout.HexRotation);
             }
         }
 
         static void DrawTopStrip(ShapeBatch sb, ShapeFont font, World world, Layout layout, HudState state) {
-            float size = 22f;
-            float y = (Layout.HudHeight - size) / 2f;
+            float size = 21f;
 
             string left = world.Phase == WorldPhase.Breather
                 ? $"Wave {world.Wave + 1} in {world.BreatherRemaining:0.0}s"
                 : $"Wave {world.Wave}";
-            sb.DrawString(font, left, new Vector2(20f, y), size, TWColor.Gray100);
+            sb.DrawString(font, left, new Vector2(20f, 7f), size,
+                world.Phase == WorldPhase.Breather ? TWColor.Sky200 : TWColor.Gray100);
 
             string right = $"{world.Kills} kills    {world.Score} pts    {(int)world.Charge} charge";
-            Vector2 m = font.MeasureString(right, size);
-            sb.DrawString(font, right, new Vector2(layout.Origin.X + layout.BoardWidth - m.X, y), size, TWColor.Gray400);
+            Vector2 m = font.MeasureString(right, 17f);
+            sb.DrawString(font, right, new Vector2(layout.Origin.X + layout.BoardWidth - m.X, 10f), 17f, TWColor.Gray400);
 
             // Focus reads as a bar that empties, so the cost of slow motion is visible while you
             // are spending it.
             float barW = 150f;
-            Vector2 bar = new Vector2(layout.Center.X - barW / 2f, y + size * 0.25f);
-            sb.FillRectangle(bar, new Vector2(barW, 8f), TWColor.Gray800, 4f);
-            sb.FillRectangle(bar, new Vector2(barW * state.Focus, 8f),
-                state.Slow ? TWColor.Sky300 : TWColor.Sky600, 4f);
+            var bar = new Vector2(layout.Center.X - barW / 2f, Layout.HudHeight - 20f);
+            sb.FillRectangle(bar, new Vector2(barW, 7f), TWColor.Gray800, 3.5f);
+            sb.FillRectangle(bar, new Vector2(barW * state.Focus, 7f),
+                state.Slow ? TWColor.Sky300 : TWColor.Sky600, 3.5f);
         }
 
-        static void DrawCores(ShapeBatch sb, ShapeFont font, World world, Layout layout) {
-            float x = 20f;
-            float y = Layout.HudHeight - 16f;
+        /// <summary>
+        /// The four cores as the same reactor they are on the board, each with its health under
+        /// it. These are the only counters that end the run, so they sit in the middle where the
+        /// eye already is rather than tucked in a corner.
+        /// </summary>
+        static void DrawCores(ShapeBatch sb, World world, Layout layout) {
+            const float step = 46f;
+            float x = layout.Center.X - (world.Cores.Count - 1) * step / 2f;
+            float y = 22f;
+
             foreach (Core c in world.Cores) {
-                Color fill = c.Alive ? Color.Lerp(TWColor.Red500, TWColor.Amber300, c.Fraction) : TWColor.Gray700;
-                sb.FillRectangle(new Vector2(x, y), new Vector2(46f * MathF.Max(c.Fraction, 0.04f), 5f), fill, 2.5f);
-                sb.BorderRectangle(new Vector2(x, y), new Vector2(46f, 5f), TWColor.Gray700, 1f, 2.5f);
-                x += 54f;
+                float f = c.Fraction;
+                Color hot = !c.Alive ? TWColor.Gray700
+                    : f > 0.5f ? Color.Lerp(TWColor.Orange400, TWColor.Amber300, (f - 0.5f) * 2f)
+                    : Color.Lerp(TWColor.Red500, TWColor.Orange400, f * 2f);
+
+                var at = new Vector2(x, y);
+                if (c.Alive) sb.FillCircleBlurred(at, 11f, hot * 0.35f, 14f);
+                sb.FillHexagon(at, 10f, Color.Lerp(hot, TWColor.Black, 0.45f), 2f, 0f);
+                sb.FillHexagon(at, 10f, Color.Lerp(hot, TWColor.Black, 0.45f), 2f, Layout.HexRotation);
+                if (c.Alive) sb.FillCircle(at, 5f, Color.Lerp(hot, TWColor.White, 0.4f));
+
+                var bar = new Vector2(x - 15f, y + 15f);
+                sb.FillRectangle(bar, new Vector2(30f, 4f), TWColor.Gray800, 2f);
+                if (f > 0f) sb.FillRectangle(bar, new Vector2(30f * f, 4f), hot, 2f);
+
+                x += step;
             }
         }
 
+        /// <summary>
+        /// What is still on its way, counted by kind. The shapes match the board exactly, so
+        /// reading the strip is practice for reading the wave.
+        /// </summary>
+        static void DrawIncoming(ShapeBatch sb, ShapeFont font, World world, Layout layout) {
+            Span<int> counts = stackalloc int[4];
+            foreach (Lane l in world.Lanes) {
+                foreach (MinionKind k in l.Upcoming()) counts[(int)k]++;
+                foreach (Minion m in l.Minions) {
+                    if (!m.Dead) counts[(int)m.Kind]++;
+                }
+            }
+
+            float x = 22f;
+            float y = Layout.HudHeight - 22f;
+            foreach (MinionKind kind in Kinds) {
+                int n = counts[(int)kind];
+                if (n == 0) continue;
+
+                WorldView.DrawMinionGlyph(sb, kind, new Vector2(x, y), 9f, WorldView.MinionColor(kind), 1f);
+                string text = n.ToString();
+                sb.DrawString(font, text, new Vector2(x + 15f, y - 9f), 17f, TWColor.Gray300);
+                x += 34f + font.MeasureString(text, 17f).X;
+            }
+        }
+
+        /// <summary>
+        /// The tower under the cursor, as a panel over the board. Anchored to the board rather
+        /// than the window's bottom edge, which on a short window is off screen.
+        /// </summary>
         static void DrawTowerInfo(ShapeBatch sb, ShapeFont font, Layout layout, Tower tower) {
             TowerStats s = tower.Current;
-            string title = tower.Kind switch {
-                TowerKind.Shotgun => "Shotgun",
-                TowerKind.Sniper => "Sniper",
-                _ => "Flamethrower",
+            (string title, string counters) = tower.Kind switch {
+                TowerKind.Shotgun => ("Shotgun", "a cone of small hits. answers a swarm"),
+                TowerKind.Sniper => ("Sniper", "one huge hit. answers armor"),
+                _ => ("Flamethrower", "burn, straight through a shield"),
             };
-            string counters = tower.Kind switch {
-                TowerKind.Shotgun => "cone, many small hits. answers swarms",
-                TowerKind.Sniper => "one huge hit. answers armor",
-                _ => "burn, goes through shields",
-            };
-            string range = s.MinRange > 0 ? $"range {s.MinRange} to {s.MaxRange}" : $"range {s.MaxRange}";
+            string range = s.MinRange > 0 ? $"range {s.MinRange}-{s.MaxRange}" : $"range {s.MaxRange}";
+            string numbers = s.BurnDps > 0f
+                ? $"{range}    {s.BurnDps:0} dps for {s.BurnTime:0.#}s    every {s.Cooldown:0.##}s"
+                : $"{range}    {s.Damage:0} damage    every {s.Cooldown:0.##}s";
 
             float size = 17f;
-            Vector2 at = new Vector2(20f, layout.Origin.Y + layout.BoardHeight + 8f);
+            float unit = layout.Unit;
             (_, _, Color glow) = WorldView.Palette(tower.Kind);
 
-            sb.DrawString(font, title, at, size * 1.2f, glow);
-            sb.DrawString(font, $"{range}    {counters}", at + new Vector2(0f, size * 1.5f), size, TWColor.Gray400);
+            Vector2 a = font.MeasureString(title, size * 1.25f);
+            Vector2 b = font.MeasureString(numbers, size);
+            Vector2 c = font.MeasureString(counters, size);
+
+            var padding = new Vector2(16f, 12f);
+            var panel = new Vector2(MathF.Max(a.X, MathF.Max(b.X, c.X)), a.Y + b.Y + c.Y + size * 0.5f) + padding * 2f;
+            var xy = new Vector2(layout.Origin.X + 8f, layout.Origin.Y + layout.BoardHeight - panel.Y - 8f);
+
+            sb.FillRectangle(xy, panel, TWColor.Gray900 * 0.92f, 12f * unit);
+            sb.BorderRectangle(xy, panel, glow * 0.55f, 2f * unit, 12f * unit);
+
+            Vector2 at = xy + padding;
+            sb.DrawString(font, title, at, size * 1.25f, glow);
+            at.Y += a.Y + size * 0.25f;
+            sb.DrawString(font, numbers, at, size, TWColor.Gray200);
+            at.Y += b.Y + size * 0.25f;
+            sb.DrawString(font, counters, at, size, TWColor.Gray400);
+
+            if (tower.IsOvercharged) {
+                string over = $"overcharged  {tower.Overcharge:0.0}s";
+                Vector2 o = font.MeasureString(over, size);
+                sb.DrawString(font, over, new Vector2(xy.X + panel.X - o.X - padding.X, xy.Y + padding.Y),
+                    size, TWColor.Amber200);
+            }
         }
 
         static void DrawBanner(ShapeBatch sb, ShapeFont font, Layout layout, string text, string hint) {

@@ -15,16 +15,27 @@ namespace GameProject {
         public static Color Background => TWColor.Gray900;
 
         static readonly Color GridLine = TWColor.Gray800;
-        static readonly Color CoreColor = TWColor.Amber400;
 
-        /// <summary>Each lane gets its own hue. Every lane being the same blue is a bigger part of
-        /// why the old board was hard to read than the overlapping was.</summary>
+        /// <summary>
+        /// Each lane gets its own hue, which is a bigger part of why the board reads than the
+        /// overlapping is. In wheel order, since <see cref="FreeHue"/> spaces a new lane off the
+        /// ones already out by walking this as a circle. Six is one more than the lane cap, which
+        /// covers the frames where an old lane is still draining under a new one. The yellows and
+        /// the limes are left out: those are the cores and the sniper.
+        /// </summary>
         static readonly Color[] LaneHues = [
-            TWColor.Sky400, TWColor.Violet400, TWColor.Emerald400,
-            TWColor.Rose400, TWColor.Orange400, TWColor.Teal400,
+            TWColor.Orange400, TWColor.Emerald400, TWColor.Sky400,
+            TWColor.Violet400, TWColor.Fuchsia400, TWColor.Rose400,
         ];
 
         public static Color LaneColor(int id) => LaneHues[((id % LaneHues.Length) + LaneHues.Length) % LaneHues.Length];
+
+        /// <summary>
+        /// The hue this lane is actually wearing. Ids cycle through the ramp, so two lanes six
+        /// apart would be on the board at once in the same colour, which is the one thing the
+        /// per lane hue exists to prevent. A lane keeps whatever it is given until it retires.
+        /// </summary>
+        Color HueOf(Lane lane) => _lanes.TryGetValue(lane.Id, out LaneAnim anim) ? LaneHues[anim.Hue] : LaneColor(lane.Id);
 
         public static (Color Top, Color Bottom, Color Glow) Palette(TowerKind kind) => kind switch {
             TowerKind.Shotgun => (TWColor.Pink300, TWColor.Pink600, TWColor.Pink400),
@@ -45,31 +56,47 @@ namespace GameProject {
             _ => "F",
         };
 
+        // Half widths in units of Layout.Size. A hex is 0.866 across its apothem, so a pipe this
+        // wide plus its casing fills most of the corridor without swallowing the cells beside it.
+        const float PipeWide = 0.60f;
+        const float PipeNarrow = 0.30f;
+        const float PipeCasing = 0.13f;
+        /// <summary>Seconds the light takes to run a lane once it goes live.</summary>
+        const float LaneWaveTime = 0.7f;
+
         public void Sync(World world, Layout layout, float dt) {
             _time += dt;
+
+            SyncTowers(world);
+            SyncLanes(world, dt);
+            SyncCores(world, dt);
 
             foreach (SimEvent e in world.Events.All) {
                 switch (e.Kind) {
                     case SimEventKind.Hit when e.Amount > 0f:
-                        Add(EffectKind.Damage, e.At, e.Amount, QualityColor(e.Quality), 0.85f);
+                        AddDamage(e);
                         break;
                     case SimEventKind.Shot:
-                        Add(EffectKind.Muzzle, e.At, 0f, TWColor.Amber200, 0.09f, e.To);
+                        Add(EffectKind.Muzzle, e.At, 0f, MuzzleColor(world, e.Id), 0.08f, e.To);
                         break;
-                    case SimEventKind.Kill:
-                        Add(EffectKind.Ring, e.At, 0f, TWColor.Gray200, 0.36f);
-                        _trauma += e.Id == (int)MinionKind.Boss ? 0.8f : 0.04f;
+                    case SimEventKind.Kill: {
+                        bool boss = e.Id == (int)MinionKind.Boss;
+                        Add(EffectKind.Burst, e.At, boss ? 1f : 0f,
+                            Color.Lerp(MinionColor((MinionKind)e.Id), TWColor.White, 0.55f), boss ? 0.8f : 0.4f);
+                        _trauma += boss ? 0.8f : 0.04f;
                         break;
+                    }
                     case SimEventKind.Leak:
-                        Add(EffectKind.Ring, e.At, 0f, TWColor.Red400, 0.55f);
-                        _trauma += 0.45f;
+                        Add(EffectKind.Burst, e.At, 1f, TWColor.Red400, 0.6f);
+                        Flash(e.Id, 1f);
+                        _trauma += 0.55f;
                         break;
                     case SimEventKind.TowerShoved:
-                        Add(EffectKind.Ring, e.To, 0f, TWColor.Sky200, 0.4f);
+                        Add(EffectKind.Shove, e.To, 0f, TWColor.Sky200, 0.45f);
                         _trauma += 0.25f;
                         break;
                     case SimEventKind.CoreDestroyed:
-                        Add(EffectKind.Ring, e.At, 0f, TWColor.Amber300, 1.1f);
+                        Add(EffectKind.Burst, e.At, 1f, TWColor.Amber300, 1.2f);
                         _trauma += 1f;
                         break;
                 }
@@ -89,11 +116,44 @@ namespace GameProject {
             Layout shaken = layout.Shifted(Shake(layout));
 
             DrawGrid(sb, shaken);
+            // Every pipe, then every flow. Two lanes sharing a corridor for a stretch would
+            // otherwise leave the buried one's minions walking on nothing, since a casing cuts
+            // whatever is under it and there is nothing left to cut around.
             foreach (Lane l in world.Lanes) DrawLane(sb, shaken, l);
+            foreach (Lane l in world.Lanes) DrawLaneFlow(sb, shaken, l);
+            DrawShoveWarnings(sb, shaken, world);
             foreach (Core c in world.Cores) DrawCore(sb, shaken, c);
             foreach (Tower t in world.Towers) DrawTower(sb, font, shaken, t);
             foreach (Minion m in world.Minions()) DrawMinion(sb, shaken, m);
             DrawEffects(sb, font, shaken);
+        }
+
+        /// <summary>One minion's silhouette at a size, so the board and the wave strip teach the
+        /// same shapes.</summary>
+        public static void DrawMinionGlyph(ShapeBatch sb, MinionKind kind, Vector2 at, float r, Color c, float unit) {
+            var fill = new Gradient(
+                at - new Vector2(0f, r), Color.Lerp(c, TWColor.White, 0.25f),
+                at + new Vector2(0f, r), Color.Lerp(c, TWColor.Black, 0.35f));
+
+            switch (kind) {
+                case MinionKind.Swarm:
+                    sb.FillEquilateralTriangle(at, r, fill, r * 0.22f, MathHelper.Pi);
+                    break;
+                case MinionKind.Armored:
+                    sb.FillHexagon(at, r, Color.Lerp(c, TWColor.Black, 0.45f), r * 0.16f, Layout.HexRotation);
+                    sb.BorderHexagon(at, r, TWColor.BlueGray200, 2.6f * unit, r * 0.16f, Layout.HexRotation);
+                    sb.FillHexagon(at, r * 0.52f, fill, r * 0.1f, Layout.HexRotation);
+                    break;
+                case MinionKind.Shielded:
+                    sb.FillCircle(at, r, fill);
+                    sb.BorderCircle(at, r * 1.3f, TWColor.Cyan200 * 0.75f, 2f * unit);
+                    break;
+                default:
+                    sb.FillHexagon(at, r, fill, r * 0.12f, Layout.HexRotation);
+                    sb.BorderHexagon(at, r, TWColor.Red200, 2.4f * unit, r * 0.12f, Layout.HexRotation);
+                    sb.FillCircle(at, r * 0.3f, TWColor.Amber200);
+                    break;
+            }
         }
 
         /// <summary>Faint hexes for every playable cell, so the grid the towers snap to is
@@ -103,97 +163,268 @@ namespace GameProject {
             for (int row = 0; row < layout.Rows; row++) {
                 for (int col = 0; col < layout.Cols; col++) {
                     sb.BorderHexagon(layout.CenterOf(Hex.FromOffset(col, row)), apothem,
-                        GridLine, 1.1f * layout.Unit, 0f, Layout.HexRotation);
+                        GridLine, 1.8f * layout.Unit, 0f, Layout.HexRotation);
                 }
             }
         }
 
         void DrawLane(ShapeBatch sb, Layout layout, Lane lane) {
-            if (lane.Length < 2) return;
+            int n = lane.Length;
+            if (n < 2 || n > 256) return;
 
-            Span<Vector2> points = lane.Length <= 128 ? stackalloc Vector2[lane.Length] : new Vector2[lane.Length];
-            for (int i = 0; i < lane.Length; i++) points[i] = layout.CenterOf(lane.Hexes[i]);
+            Span<Vector2> pts = n <= 128 ? stackalloc Vector2[n] : new Vector2[n];
+            for (int i = 0; i < n; i++) pts[i] = layout.CenterOf(lane.Hexes[i]);
 
-            Color hue = LaneColor(lane.Id);
-            float wide = layout.Size * 0.46f;
+            Color hue = HueOf(lane);
 
             if (lane.Phase == LanePhase.Telegraph) {
-                // A dashed ghost for the three seconds before it goes live, so random becomes
-                // something you can pre-move for.
-                float pulse = 0.35f + 0.25f * MathF.Sin(_time * 6f);
-                sb.FillPath(points, layout.Size * 0.16f, hue * pulse, PathJoin.Round, PathCap.Round,
-                    dash: new DashStyle(layout.Size * 0.5f, layout.Size * 0.4f, -_time * 0.5f, DashCap.Round));
+                DrawTelegraph(sb, layout, lane, pts, hue);
                 return;
             }
 
-            float fade = lane.Phase == LanePhase.Draining ? 0.75f : 1f;
+            Span<float> body = n <= 128 ? stackalloc float[n] : new float[n];
+            Span<float> casing = n <= 128 ? stackalloc float[n] : new float[n];
+            for (int i = 0; i < n; i++) {
+                body[i] = Width(layout, (float)i / (n - 1));
+                casing[i] = body[i] + layout.Size * PipeCasing;
+            }
+
+            // Opaque rather than a tint, since a lane crossing another has to win outright for
+            // the crossing to read as an overpass.
+            Color rim = Tone(Color.Lerp(Background, hue, 0.26f), lane);
+            Color pipe = Tone(Color.Lerp(Background, hue, 0.40f), lane);
 
             // Casing first, then the lane on top. Painted per lane in order, whichever goes down
-            // last breaks the one under it, so a crossing reads as an overpass.
-            sb.FillPath(points, wide + layout.Size * 0.10f, Background, PathJoin.Round, PathCap.Round);
-            sb.FillPath(points, wide, hue * (0.32f * fade), PathJoin.Round, PathCap.Round);
-
-            // Tapered from wide at the spawn to narrow at the core, so the lane reads as an arrow
-            // without moving.
-            Span<float> radii = lane.Length <= 128 ? stackalloc float[lane.Length] : new float[lane.Length];
-            for (int i = 0; i < lane.Length; i++) {
-                float t = (float)i / (lane.Length - 1);
-                radii[i] = layout.Size * (0.30f - 0.16f * t);
-            }
-            sb.FillPath(points, radii, hue * (0.9f * fade), PathJoin.Round, PathCap.Round,
-                dash: new DashStyle(layout.Size * 0.7f, layout.Size * 0.55f, -_time * 0.55f, DashCap.Round));
+            // last cuts the one under it.
+            sb.FillPath(pts, casing, Background, PathJoin.Round, PathCap.Round);
+            sb.FillPath(pts, casing, rim, PathJoin.Round, PathCap.Round);
+            sb.FillPath(pts, body, pipe, PathJoin.Round, PathCap.Round);
         }
 
-        static void DrawCore(ShapeBatch sb, Layout layout, Core core) {
+        /// <summary>The moving half of a lane, in its own pass so it survives a later lane's
+        /// casing.</summary>
+        void DrawLaneFlow(ShapeBatch sb, Layout layout, Lane lane) {
+            int n = lane.Length;
+            if (n < 2 || n > 256 || lane.Phase == LanePhase.Telegraph) return;
+
+            Span<Vector2> pts = n <= 128 ? stackalloc Vector2[n] : new Vector2[n];
+            Span<float> flow = n <= 128 ? stackalloc float[n] : new float[n];
+            for (int i = 0; i < n; i++) {
+                pts[i] = layout.CenterOf(lane.Hexes[i]);
+                flow[i] = Width(layout, (float)i / (n - 1)) * 0.48f;
+            }
+
+            Color hue = HueOf(lane);
+
+            // Dashes run spawn to core, which is the way the minions walk. The pipe already
+            // tapers that way, so a still frame points too.
+            sb.FillPath(pts, flow, Tone(Color.Lerp(hue, TWColor.White, 0.28f), lane),
+                PathJoin.Round, PathCap.Round,
+                dash: new DashStyle(layout.Size * 0.85f, layout.Size * 0.95f, _time * 0.32f, DashCap.Round));
+
+            if (_lanes.TryGetValue(lane.Id, out LaneAnim anim) && anim.Wave > 0f) {
+                DrawLaneWave(sb, layout, pts, flow, 1f - anim.Wave / LaneWaveTime, hue);
+            }
+        }
+
+        /// <summary>A lane with nothing left to send steps back without going away, since what is
+        /// still walking it can still leak.</summary>
+        static Color Tone(Color c, Lane lane) =>
+            lane.Phase == LanePhase.Draining ? Color.Lerp(c, Background, 0.35f) : c;
+
+        /// <summary>Half width of the pipe at <paramref name="t"/> along it, wide at the spawn and
+        /// narrow at the core.</summary>
+        static float Width(Layout layout, float t) => layout.Size * (PipeWide - (PipeWide - PipeNarrow) * t);
+
+        /// <summary>The light that runs the lane the moment it goes live, so the thing that just
+        /// changed is the thing that moves.</summary>
+        static void DrawLaneWave(ShapeBatch sb, Layout layout, ReadOnlySpan<Vector2> pts, ReadOnlySpan<float> flow, float k, Color hue) {
+            float head = k * (pts.Length - 1);
+            Color hot = Color.Lerp(hue, TWColor.White, 0.6f);
+
+            for (int j = 0; j < 7; j++) {
+                float f = head - j * 0.5f;
+                if (f < 0f) break;
+                float a = (1f - j / 7f) * (1f - k * 0.35f);
+                sb.FillCircleBlurred(Along(pts, f), Along(flow, f) * (2.1f - j * 0.12f),
+                    hot * (0.7f * a), 14f * layout.Unit);
+            }
+        }
+
+        /// <summary>
+        /// The three seconds before a lane goes live. It names the cells it is about to take and
+        /// fills in toward the core as the clock runs, so the warning tells you both what and when.
+        /// </summary>
+        void DrawTelegraph(ShapeBatch sb, Layout layout, Lane lane, ReadOnlySpan<Vector2> pts, Color hue) {
+            int n = pts.Length;
+            float k = Math.Clamp(lane.PhaseTime / Lane.TelegraphTime, 0f, 1f);
+            float pulse = 0.5f + 0.5f * MathF.Sin(_time * 9f);
+            float apothem = Layout.Apothem(layout.Size) * 0.9f;
+
+            // Naming the cells is what makes this something to act on: a tower standing in one is
+            // about to be shoved out of it.
+            for (int i = 0; i < n; i++) {
+                sb.FillHexagon(pts[i], apothem, hue * (0.09f + 0.07f * pulse), 0f, Layout.HexRotation);
+                sb.BorderHexagon(pts[i], apothem, hue * (0.45f + 0.4f * pulse),
+                    2.8f * layout.Unit, 0f, Layout.HexRotation);
+            }
+
+            sb.FillPath(pts, layout.Size * 0.17f, hue * (0.5f + 0.25f * pulse), PathJoin.Round, PathCap.Round,
+                dash: new DashStyle(layout.Size * 0.45f, layout.Size * 0.4f, _time * 0.5f, DashCap.Round));
+
+            float hf = k * (n - 1);
+            int take = Math.Min(n, (int)hf + 2);
+            if (take >= 2 && n <= 128) {
+                Span<Vector2> sub = stackalloc Vector2[take];
+                Span<float> radii = stackalloc float[take];
+                pts[..take].CopyTo(sub);
+                sub[take - 1] = Along(pts, hf);
+                for (int i = 0; i < take; i++) radii[i] = Width(layout, (float)i / (n - 1)) * 0.66f;
+                radii[take - 1] = Width(layout, hf / (n - 1)) * 0.66f;
+
+                // Translucent, so a lane still filling in never reads as one already carrying.
+                sb.FillPath(sub, radii, hue * 0.5f, PathJoin.Round, PathCap.Round);
+            }
+
+            sb.FillCircleBlurred(Along(pts, hf), layout.Size * (0.24f + 0.08f * pulse),
+                Color.Lerp(hue, TWColor.White, 0.4f) * 0.9f, 16f * layout.Unit);
+        }
+
+        /// <summary>Towers a telegraphed lane is about to shove. Under the tower, so the tower
+        /// still reads, and loud, because the answer is to move it now.</summary>
+        void DrawShoveWarnings(ShapeBatch sb, Layout layout, World world) {
+            float pulse = 0.5f + 0.5f * MathF.Sin(_time * 9f);
+            float r = Layout.Apothem(layout.Size) * 1.02f;
+
+            foreach (Lane l in world.Lanes) {
+                if (l.Phase != LanePhase.Telegraph) continue;
+                foreach (Tower t in world.Towers) {
+                    if (t.Carried || !l.Contains(t.At)) continue;
+
+                    Vector2 at = layout.CenterOf(t.Axial);
+                    sb.FillCircleBlurred(at, r * 0.95f, TWColor.Red500 * (0.35f + 0.3f * pulse), 22f * layout.Unit);
+                    sb.BorderHexagon(at, r, TWColor.Red400 * (0.7f + 0.3f * pulse), 3.8f * layout.Unit, 0f,
+                        Layout.HexRotation, dash: DashStyle.FromCount(6, 0.5f, -_time * 0.5f, DashCap.Round));
+                }
+            }
+        }
+
+        /// <summary>
+        /// A reactor, not a hexagon: two hexes crossed into a twelve pointed housing around a lit
+        /// well, with health as a ring outside it. A core that shrank as it lost would get harder
+        /// to see exactly as it got more urgent, so the body holds its size and the colour and the
+        /// beat carry the damage instead.
+        /// </summary>
+        void DrawCore(ShapeBatch sb, Layout layout, Core core) {
             Vector2 at = layout.CenterOf(core.At);
-            float r = Layout.Apothem(layout.Size) * 0.92f;
+            float unit = layout.Unit;
+            float r = Layout.Apothem(layout.Size);
+            _cores.TryGetValue(core.Id, out CoreAnim anim);
 
             if (!core.Alive) {
-                sb.BorderHexagon(at, r, TWColor.Gray700, 2f * layout.Unit, 0f, Layout.HexRotation);
+                sb.FillCircleBlurred(at, r * 0.8f, TWColor.Black * 0.8f, 16f * unit);
+                sb.FillHexagon(at, r * 0.5f, TWColor.Gray800, r * 0.1f, 0f);
+                sb.FillHexagon(at, r * 0.5f, TWColor.Gray800, r * 0.1f, Layout.HexRotation);
+                sb.BorderCircle(at, r * 1.3f, TWColor.Gray700, 2.6f * unit, 0f, 1.5f,
+                    DashStyle.FromCount(10, 0.3f, 0f, DashCap.Butt));
                 return;
             }
 
-            sb.FillCircleBlurred(at, r * 0.9f, CoreColor * 0.35f, 18f * layout.Unit);
-            sb.FillHexagon(at, r * core.Fraction, new Gradient(
-                at - new Vector2(0f, r), TWColor.Amber300,
-                at + new Vector2(0f, r), TWColor.Amber600), r * 0.18f, Layout.HexRotation);
-            sb.BorderHexagon(at, r, CoreColor, 2.4f * layout.Unit, 0f, Layout.HexRotation);
+            float f = core.Fraction;
+            float hurt = 1f - f;
+            float beat = 0.5f + 0.5f * MathF.Sin(_time * (2.2f + 7f * hurt * hurt));
+            Color hot = f > 0.5f
+                ? Color.Lerp(TWColor.Orange400, TWColor.Amber300, (f - 0.5f) * 2f)
+                : Color.Lerp(TWColor.Red500, TWColor.Orange400, f * 2f);
+
+            // Past two thirds gone it trembles, which is the one cue you catch without looking.
+            if (hurt > 0.65f) {
+                float shake = (hurt - 0.65f) * 12f * unit;
+                at += new Vector2(MathF.Sin(_time * 51f), MathF.Cos(_time * 43f)) * shake;
+            }
+
+            sb.FillCircleBlurred(at, r * (1.1f + 0.12f * beat), hot * (0.28f + 0.32f * hurt * beat), 28f * unit);
+
+            Color shell = Color.Lerp(hot, TWColor.Black, 0.32f);
+            sb.FillHexagon(at, r * 0.94f, shell, r * 0.1f, 0f);
+            sb.FillHexagon(at, r * 0.94f, shell, r * 0.1f, Layout.HexRotation);
+            sb.BorderHexagon(at, r * 0.94f, hot * 0.85f, 2.4f * unit, r * 0.1f, 0f);
+            sb.BorderHexagon(at, r * 0.94f, hot * 0.85f, 2.4f * unit, r * 0.1f, Layout.HexRotation);
+
+            sb.FillCircle(at, r * 0.5f, new Gradient(
+                at, Color.Lerp(hot, TWColor.White, 0.55f + 0.2f * beat),
+                at + new Vector2(r * 0.5f, 0f), hot, Gradient.Shape.Radial));
+
+            // Health as a gauge around the housing, reading from the top like a clock.
+            float track = r * 1.28f;
+            sb.FillRing(at, 0f, MathHelper.TwoPi, track, 3.4f * unit, TWColor.Gray700);
+            if (f > 0.004f) {
+                sb.FillRing(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + MathHelper.TwoPi * f,
+                    track, 3.4f * unit, hot);
+            }
+
+            if (anim.Flash > 0f) {
+                float g = anim.Flash;
+                sb.FillCircleBlurred(at, r * (1.2f + 0.9f * (1f - g)), TWColor.White * (0.55f * g), 24f * unit);
+                sb.BorderCircle(at, r * (1.3f + 1.2f * (1f - g)), TWColor.Red300 * g, 3.5f * unit);
+            }
         }
 
         void DrawTower(ShapeBatch sb, ShapeFont font, Layout layout, Tower tower) {
             Vector2 at = layout.CenterOf(tower.Axial);
-            float r = Layout.Apothem(layout.Size) * 0.74f;
+            float unit = layout.Unit;
+            float full = Layout.Apothem(layout.Size) * 0.72f;
             (Color top, Color bottom, Color glow) = Palette(tower.Kind);
 
             if (tower.Carried) {
-                sb.BorderHexagon(at, r, glow * 0.5f, 2f * layout.Unit, r * 0.2f, Layout.HexRotation,
+                // The socket it left, so putting it back is a place you can see.
+                sb.BorderHexagon(at, full, glow * 0.45f, 2.4f * unit, full * 0.2f, Layout.HexRotation,
                     dash: DashStyle.FromCount(8, 0.5f, -_time * 0.6f, DashCap.Round));
+                sb.FillHexagon(at, full * 0.22f, glow * 0.4f, 0f, Layout.HexRotation);
                 return;
             }
 
-            sb.FillCircleBlurred(at + new Vector2(0f, r * 0.25f), r * 0.95f, TWColor.Black * 0.55f, 12f * layout.Unit);
+            float pop = _towers.TryGetValue(tower.Id, out TowerAnim anim) ? anim.Pop.Value : 1f;
+            float r = full * pop;
+            if (r <= 0.02f) return;
 
-            float alpha = tower.Retyping > 0f ? 0.55f : 1f;
+            if (tower.IsOvercharged) DrawOvercharge(sb, layout, at, full, tower.OverchargeFraction, glow);
+
+            sb.FillCircleBlurred(at + new Vector2(0f, full * 0.28f), full * 0.9f, TWColor.Black * 0.55f, 12f * unit);
+
+            float dim = tower.Retyping > 0f ? 0.45f : 1f;
+            Color bodyTop = tower.IsOvercharged ? Color.Lerp(top, TWColor.White, 0.45f) : top;
+            Color bodyBottom = tower.IsOvercharged ? Color.Lerp(bottom, TWColor.White, 0.18f) : bottom;
+
             sb.FillHexagon(at, r, new Gradient(
-                at - new Vector2(0f, r), top * alpha,
-                at + new Vector2(0f, r), bottom * alpha), r * 0.22f, Layout.HexRotation);
+                at - new Vector2(0f, r), bodyTop * dim,
+                at + new Vector2(0f, r), bodyBottom * dim), r * 0.22f, Layout.HexRotation);
+            sb.BorderHexagon(at, r, Color.Lerp(glow, TWColor.White, 0.4f) * (tower.IsOvercharged ? 0.95f : 0.3f),
+                2.2f * unit, r * 0.22f, Layout.HexRotation);
 
-            if (tower.IsOvercharged) {
-                // A bright ring closing in, so the strong window is readable without looking
-                // straight at it.
-                float k = tower.OverchargeFraction;
-                sb.BorderCircle(at, r * (1.5f - 0.42f * (1f - k)), TWColor.Amber200 * (0.35f + 0.65f * k),
-                    2.6f * layout.Unit, 0f, 1.5f, DashStyle.FromCount(14, 0.55f, -_time * 1.4f, DashCap.Round));
+            // A barrel that points at what it is shooting, so a tower with nothing to do looks it.
+            if (tower.HasTarget && !tower.Idle) {
+                Vector2 aim = layout.CenterOf(tower.Aim) - at;
+                if (aim.LengthSquared() > 1f) {
+                    Vector2 dir = Vector2.Normalize(aim);
+                    sb.FillLine(at + dir * r * 0.5f, at + dir * r * 1.3f, r * 0.2f,
+                        Color.Lerp(glow, TWColor.White, 0.35f) * dim);
+                }
             }
 
             if (tower.Cooldown > 0f) {
-                float sweep = MathHelper.TwoPi * tower.CooldownFraction;
-                sb.FillArc(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + sweep,
-                    r * 1.02f, r * 1.16f, TWColor.Amber300 * 0.85f);
+                sb.FillRing(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + MathHelper.TwoPi * tower.CooldownFraction,
+                    full * 1.2f, 2.4f * unit, TWColor.Amber200 * 0.85f);
+            }
+
+            if (tower.Retyping > 0f) {
+                sb.FillRing(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + MathHelper.TwoPi * tower.RetypeFraction,
+                    full * 1.2f, 3f * unit, glow);
             }
 
             if (tower.Stun > 0f) {
-                sb.BorderHexagon(at, r * 1.1f, TWColor.Sky200 * 0.8f, 2f * layout.Unit, 0f, Layout.HexRotation);
+                sb.BorderHexagon(at, r * 1.16f, TWColor.Sky200 * 0.85f, 2.4f * unit, 0f, Layout.HexRotation,
+                    dash: DashStyle.FromCount(6, 0.5f, _time * 1.2f, DashCap.Round));
             }
 
             float size = r * 0.95f;
@@ -201,70 +432,204 @@ namespace GameProject {
             sb.DrawString(font, Glyph(tower.Kind), at - measured / 2f, size, TWColor.Gray900 * 0.85f);
         }
 
-        static void DrawMinion(ShapeBatch sb, Layout layout, Minion m) {
+        /// <summary>
+        /// The three seconds of double fire rate a tower gets for landing. It is the best thing in
+        /// the game, so it gets a halo, a ring that drains as the window closes, and blades turning
+        /// at the rate it is firing at. Drawn in the tower's own hue lit white rather than in amber,
+        /// which is the cores' colour and would have an overcharged tower reading as one.
+        /// </summary>
+        void DrawOvercharge(ShapeBatch sb, Layout layout, Vector2 at, float r, float k, Color glow) {
+            float unit = layout.Unit;
+            float beat = 0.5f + 0.5f * MathF.Sin(_time * 22f);
+            Color hot = Color.Lerp(glow, TWColor.White, 0.45f);
+
+            sb.FillCircleBlurred(at, r * (1.5f + 0.22f * beat), hot * (0.45f + 0.35f * k), 32f * unit);
+            sb.FillRing(at, 0f, MathHelper.TwoPi, r * 1.5f, 6f * unit, hot * 0.22f);
+            sb.FillRing(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + MathHelper.TwoPi * k,
+                r * 1.5f, 6f * unit, hot);
+
+            for (int i = 0; i < 6; i++) {
+                float angle = -_time * 2.4f + i * MathHelper.TwoPi / 6f;
+                var d = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
+                sb.FillLine(at + d * r * 1.68f, at + d * r * (1.95f + 0.16f * beat), 3.4f * unit,
+                    Color.Lerp(glow, TWColor.White, 0.75f) * (0.4f + 0.6f * beat));
+            }
+        }
+
+        void DrawMinion(ShapeBatch sb, Layout layout, Minion m) {
             Vector2 at = layout.CenterOf(m.At);
-            float r = m.Radius * layout.Size;
+            float unit = layout.Unit;
+            float r = m.Radius * layout.Size * 1.3f;
             Color c = MinionColor(m.Kind);
 
-            sb.FillCircleBlurred(at, r * 1.15f, c * 0.30f, 10f * layout.Unit);
+            bool shielded = m.Shield > 0.001f;
+            bool exposed = m.MaxShield > 0f && !shielded;
 
-            var fill = new Gradient(at - new Vector2(0f, r), c, at + new Vector2(0f, r), c * 0.55f);
+            sb.FillCircleBlurred(at, r * 1.2f, c * 0.28f, 12f * unit);
+
+            var fill = new Gradient(
+                at - new Vector2(0f, r), Color.Lerp(c, TWColor.White, 0.25f),
+                at + new Vector2(0f, r), Color.Lerp(c, TWColor.Black, 0.35f));
+
             switch (m.Kind) {
                 case MinionKind.Swarm:
-                    sb.FillEquilateralTriangle(at, r, fill, r * 0.25f, MathHelper.Pi);
+                    // Pointed the way it walks, so a pack reads as a pack going somewhere.
+                    sb.FillEquilateralTriangle(at, r, fill, r * 0.22f, Heading(layout, m) - MathHelper.PiOver2);
                     break;
                 case MinionKind.Armored:
-                    sb.FillHexagon(at, r, fill, r * 0.2f, Layout.HexRotation);
+                    // Armor is a shell you can see, which is why the sniper is the answer and the
+                    // shotgun's many small hits are not.
+                    sb.FillHexagon(at, r, Color.Lerp(c, TWColor.Black, 0.45f), r * 0.16f, Layout.HexRotation);
+                    sb.BorderHexagon(at, r, TWColor.BlueGray200, 3.4f * unit, r * 0.16f, Layout.HexRotation);
+                    sb.FillHexagon(at, r * 0.52f, fill, r * 0.1f, Layout.HexRotation);
                     break;
                 case MinionKind.Shielded:
                     sb.FillCircle(at, r, fill);
                     break;
                 default:
-                    sb.FillHexagon(at, r, fill, r * 0.15f, Layout.HexRotation);
-                    sb.BorderHexagon(at, r, TWColor.Red200, 2.5f * layout.Unit, 0f, Layout.HexRotation);
+                    sb.FillCircleBlurred(at, r * 1.15f, TWColor.Red600 * 0.55f, 24f * unit);
+                    sb.FillHexagon(at, r, fill, r * 0.12f, Layout.HexRotation);
+                    sb.BorderHexagon(at, r, TWColor.Red200, 3.6f * unit, r * 0.12f, Layout.HexRotation);
+                    sb.BorderCircle(at, r * 1.34f, TWColor.Red300 * 0.9f, 3f * unit, 0f, 1.5f,
+                        DashStyle.FromCount(9, 0.5f, _time * 0.2f, DashCap.Butt));
+                    sb.FillCircle(at, r * 0.3f, TWColor.Amber200);
                     break;
             }
 
-            if (m.Shield > 0f) {
-                sb.BorderCircle(at, r * 1.3f, TWColor.Cyan200 * (0.35f + 0.5f * m.ShieldFraction), 2f * layout.Unit);
+            if (shielded) {
+                // A bubble that is plainly there, and plainly gone the moment it breaks, since
+                // that is when the flamethrower stops being the right tool.
+                float sf = m.ShieldFraction;
+                float sr = r * 1.5f;
+                sb.FillCircle(at, sr, TWColor.Cyan400 * (0.14f + 0.12f * sf));
+                sb.BorderCircle(at, sr, TWColor.Cyan200 * (0.4f + 0.5f * sf), 2.6f * unit);
+                sb.FillRing(at, -MathHelper.PiOver2, -MathHelper.PiOver2 + MathHelper.TwoPi * sf,
+                    sr, 2.2f * unit, TWColor.Cyan100);
+            } else if (exposed) {
+                sb.BorderCircle(at, r * 1.05f, TWColor.White * 0.9f, 2.6f * unit);
+                sb.BorderCircle(at, r * 1.45f, TWColor.Cyan700 * 0.8f, 2f * unit, 0f, 1.5f,
+                    DashStyle.FromCount(7, 0.26f, _time * 0.1f, DashCap.Butt));
             }
+
             if (m.IsBurning) {
-                sb.BorderCircle(at, r * 1.15f, TWColor.Orange400 * 0.8f, 1.8f * layout.Unit, 0f, 1.5f,
-                    DashStyle.FromCount(6, 0.5f, 0f, DashCap.Round));
+                float flick = 0.5f + 0.5f * MathF.Sin(_time * 19f + at.X);
+                sb.FillCircleBlurred(at, r * (0.9f + 0.12f * flick), TWColor.Orange500 * (0.35f + 0.2f * flick), 18f * unit);
+                for (int i = 0; i < 3; i++) {
+                    float angle = _time * 6f + i * MathHelper.TwoPi / 3f;
+                    var d = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
+                    sb.FillCircleBlurred(at + d * r * 0.9f, r * 0.3f, TWColor.Amber300 * 0.55f, 10f * unit);
+                }
             }
 
             // Only while damaged, so a healthy wave is not a wall of bars.
             if (m.HpFraction < 0.999f) {
-                float w = r * 2f;
-                Vector2 bar = at - new Vector2(w / 2f, r + 7f * layout.Unit);
-                sb.FillRectangle(bar, new Vector2(w, 3.5f * layout.Unit), TWColor.Gray900 * 0.8f, 2f);
-                sb.FillRectangle(bar, new Vector2(w * m.HpFraction, 3.5f * layout.Unit), TWColor.Red400, 2f);
+                float w = r * 2.1f;
+                float h = 4.5f * unit;
+                Vector2 bar = at - new Vector2(w / 2f, r + 10f * unit + (shielded ? r * 0.5f : 0f));
+                sb.FillRectangle(bar - new Vector2(1.6f * unit), new Vector2(w, h) + new Vector2(3.2f * unit),
+                    TWColor.Black * 0.6f, h);
+                sb.FillRectangle(bar, new Vector2(w * m.HpFraction, h), TWColor.Red400, h / 2f);
             }
         }
 
         void DrawEffects(ShapeBatch sb, ShapeFont font, Layout layout) {
+            float unit = layout.Unit;
+
             foreach (Effect fx in _effects) {
                 float k = Math.Clamp(fx.Life / fx.Max, 0f, 1f);
+                float age = 1f - k;
                 Vector2 at = layout.CenterOf(fx.At);
 
                 switch (fx.Kind) {
-                    case EffectKind.Damage: {
-                        // Sized off the hit, so a crunch looks like one and a chip looks like one.
-                        float size = layout.Size * (0.28f + 0.22f * MathF.Min(1f, fx.Amount / 120f));
-                        string text = fx.Amount >= 10f ? ((int)fx.Amount).ToString() : fx.Amount.ToString("0.#");
-                        Vector2 m = font.MeasureString(text, size);
-                        sb.DrawString(font, text, at - m / 2f - new Vector2(0f, (1f - k) * layout.Size * 0.9f),
-                            size, fx.Color * k);
+                    case EffectKind.Damage: DrawDamage(sb, font, layout, fx, at, k, age); break;
+
+                    case EffectKind.Muzzle: {
+                        Vector2 to = layout.CenterOf(fx.To);
+                        if (Vector2.DistanceSquared(at, to) > 4f) {
+                            sb.FillLineBlurred(at, to, layout.Size * 0.16f * k, layout.Size * 0.05f * k,
+                                fx.Color * (0.7f * k), 8f * unit);
+                            sb.FillCircleBlurred(to, layout.Size * 0.2f * k, fx.Color * (0.8f * k), 12f * unit);
+                        }
+                        sb.FillCircleBlurred(at, layout.Size * 0.34f * k, fx.Color * (0.9f * k), 16f * unit);
                         break;
                     }
-                    case EffectKind.Muzzle:
-                        sb.FillCircleBlurred(layout.CenterOf(fx.To), layout.Size * 0.22f * k, fx.Color * k, 10f * layout.Unit);
+
+                    case EffectKind.Burst: {
+                        float big = fx.Amount > 0.5f ? 2f : 1f;
+                        float ease = 1f - (1f - age) * (1f - age);
+                        sb.BorderCircle(at, layout.Size * (0.2f + 1.1f * ease) * big, fx.Color * (k * k),
+                            3.5f * unit * big);
+                        if (age < 0.35f) {
+                            float g = 1f - age / 0.35f;
+                            sb.FillCircleBlurred(at, layout.Size * 0.3f * big * g, TWColor.White * (0.8f * g), 18f * unit);
+                        }
                         break;
-                    case EffectKind.Ring:
-                        sb.BorderCircle(at, layout.Size * (0.3f + 0.9f * (1f - k)), fx.Color * k, 2.5f * layout.Unit);
+                    }
+
+                    case EffectKind.Shove:
+                        sb.BorderHexagon(at, Layout.Apothem(layout.Size) * (0.8f + 0.6f * age), fx.Color * (k * k),
+                            3f * unit, 0f, Layout.HexRotation);
                         break;
                 }
             }
+        }
+
+        /// <summary>
+        /// The number, sized off the hit and coloured off how well it landed. A grey tick and an
+        /// amber crunch are the whole counter system said out loud, so they are drawn as different
+        /// things rather than the same thing in two colours.
+        /// </summary>
+        static void DrawDamage(ShapeBatch sb, ShapeFont font, Layout layout, Effect fx, Vector2 at, float k, float age) {
+            bool weak = fx.Quality == HitQuality.Weak;
+            bool good = fx.Quality == HitQuality.Good;
+
+            float basis = weak ? 0.38f : good ? 1.05f : 0.64f;
+            float magnitude = MathF.Min(1f, fx.Amount / 160f);
+            float size = layout.Size * basis * (0.85f + 0.4f * magnitude);
+            size *= OutBack(MathF.Min(1f, age / (good ? 0.2f : 0.12f)));
+
+            float alpha = k < 0.4f ? k / 0.4f : 1f;
+            float rise = layout.Size * (weak ? 0.55f : 1.3f) * age;
+            Vector2 xy = at + new Vector2(fx.Drift * layout.Size * 0.75f * age, -rise);
+
+            string text = ((int)MathF.Max(1f, MathF.Round(fx.Amount))).ToString();
+            Vector2 m = font.MeasureString(text, size);
+            Vector2 corner = xy - m / 2f;
+
+            if (good) {
+                float g = MathF.Max(0f, 1f - age / 0.4f);
+                sb.FillCircleBlurred(xy, size * 0.75f, fx.Color * (0.35f * g * alpha), 20f * layout.Unit);
+            }
+            if (!weak) {
+                sb.DrawString(font, text, corner + new Vector2(2.2f * layout.Unit), size, TWColor.Gray900 * (0.8f * alpha));
+            }
+            sb.DrawString(font, text, corner, size, fx.Color * alpha);
+        }
+
+        /// <summary>Overshoot on the way in, so a number arrives rather than appearing.</summary>
+        static float OutBack(float t) {
+            float u = t - 1f;
+            return 1f + 2.2f * u * u * u + 1.4f * u * u;
+        }
+
+        static Vector2 Along(ReadOnlySpan<Vector2> pts, float f) {
+            f = Math.Clamp(f, 0f, pts.Length - 1f);
+            int i = (int)f;
+            return i >= pts.Length - 1 ? pts[^1] : Vector2.Lerp(pts[i], pts[i + 1], f - i);
+        }
+
+        static float Along(ReadOnlySpan<float> v, float f) {
+            f = Math.Clamp(f, 0f, v.Length - 1f);
+            int i = (int)f;
+            return i >= v.Length - 1 ? v[^1] : MathHelper.Lerp(v[i], v[i + 1], f - i);
+        }
+
+        /// <summary>Which way a minion is walking, in screen space, since axial angles lie.</summary>
+        static float Heading(Layout layout, Minion m) {
+            Vector2 back = layout.CenterOf(m.Lane.PositionAt(m.Progress - 0.4f));
+            Vector2 ahead = layout.CenterOf(m.Lane.PositionAt(m.Progress + 0.4f));
+            Vector2 d = ahead - back;
+            return d.LengthSquared() > 1f ? MathF.Atan2(d.Y, d.X) : 0f;
         }
 
         Vector2 Shake(Layout layout) {
@@ -273,14 +638,123 @@ namespace GameProject {
             amount *= amount;
             return new Vector2(
                 MathF.Sin(_time * 71f) * amount,
-                MathF.Cos(_time * 63f) * amount) * 9f * layout.Unit;
+                MathF.Cos(_time * 63f) * amount) * 14f * layout.Unit;
         }
 
         static Color QualityColor(HitQuality q) => q switch {
             HitQuality.Weak => TWColor.Gray500,
-            HitQuality.Good => TWColor.Amber200,
+            HitQuality.Good => TWColor.Amber100,
             _ => TWColor.Gray100,
         };
+
+        static Color MuzzleColor(World world, int towerId) {
+            foreach (Tower t in world.Towers) {
+                if (t.Id == towerId) return Palette(t.Kind).Glow;
+            }
+            return TWColor.Amber200;
+        }
+
+        void SyncTowers(World world) {
+            foreach (Tower t in world.Towers) {
+                if (!_towers.TryGetValue(t.Id, out TowerAnim anim)) {
+                    _towers[t.Id] = new TowerAnim {
+                        Carried = t.Carried, At = t.At, Pop = new WaitTween<float>(0.4f, 0).To(1f, 560, Easing.ElasticOut),
+                    };
+                    continue;
+                }
+
+                if (t.Carried && !anim.Carried) {
+                    // Picked up: the socket it left shrinks away rather than blinking out.
+                    anim.Pop = new FloatTween(anim.Pop.Value, 0.72f, 130, Easing.CubeOut);
+                } else if (!t.Carried && (anim.Carried || t.At != anim.At)) {
+                    anim.Pop = new FloatTween(0.55f, 1f, 560, Easing.ElasticOut);
+                }
+
+                anim.Carried = t.Carried;
+                anim.At = t.At;
+                _towers[t.Id] = anim;
+            }
+
+            if (_towers.Count > world.Towers.Count) Prune(_towers, world.Towers, t => t.Id);
+        }
+
+        void SyncLanes(World world, float dt) {
+            // Pruned first, and every frame, so a retired lane hands its hue back rather than
+            // holding one against a lane that is actually on the board.
+            Prune(_lanes, world.Lanes, l => l.Id);
+
+            foreach (Lane l in world.Lanes) {
+                if (!_lanes.TryGetValue(l.Id, out LaneAnim anim)) anim.Hue = FreeHue(l.Id);
+                if (anim.Wave > 0f) anim.Wave = MathF.Max(0f, anim.Wave - dt);
+
+                // The one moment a lane changes what it means, so it gets the one big animation.
+                if (anim.Phase == LanePhase.Telegraph && l.Phase != LanePhase.Telegraph) anim.Wave = LaneWaveTime;
+
+                anim.Phase = l.Phase;
+                _lanes[l.Id] = anim;
+            }
+        }
+
+        /// <summary>The hue furthest around the wheel from every lane already out, so two lanes on
+        /// the board at once are as far apart as the ramp allows.</summary>
+        int FreeHue(int id) {
+            int n = LaneHues.Length;
+            int start = ((id % n) + n) % n;
+            int best = start;
+            int bestGap = -1;
+
+            for (int step = 0; step < n; step++) {
+                int candidate = (start + step) % n;
+                int gap = n;
+                foreach (LaneAnim other in _lanes.Values) {
+                    int d = Math.Abs(other.Hue - candidate);
+                    gap = Math.Min(gap, Math.Min(d, n - d));
+                }
+                if (gap > bestGap) {
+                    bestGap = gap;
+                    best = candidate;
+                }
+            }
+            return best;
+        }
+
+        void SyncCores(World world, float dt) {
+            foreach (Core c in world.Cores) {
+                _cores.TryGetValue(c.Id, out CoreAnim anim);
+                if (anim.Flash > 0f) anim.Flash = MathF.Max(0f, anim.Flash - dt * 3f);
+                _cores[c.Id] = anim;
+            }
+        }
+
+        void Flash(int coreId, float amount) {
+            if (!_cores.TryGetValue(coreId, out CoreAnim anim)) return;
+            anim.Flash = amount;
+            _cores[coreId] = anim;
+        }
+
+        void Prune<TAnim, TLive>(Dictionary<int, TAnim> anims, List<TLive> live, Func<TLive, int> id) {
+            _keep.Clear();
+            foreach (TLive item in live) _keep.Add(id(item));
+
+            _drop.Clear();
+            foreach (int key in anims.Keys) {
+                if (!_keep.Contains(key)) _drop.Add(key);
+            }
+            foreach (int key in _drop) anims.Remove(key);
+        }
+
+        void AddDamage(SimEvent e) {
+            _effects.Add(new Effect {
+                Kind = EffectKind.Damage,
+                At = e.At,
+                Amount = e.Amount,
+                Quality = e.Quality,
+                Color = QualityColor(e.Quality),
+                Drift = MathF.Sin(e.At.X * 37.1f + e.At.Y * 71.3f + _time * 13f),
+                Life = e.Quality == HitQuality.Weak ? 0.6f : 0.9f,
+                Max = e.Quality == HitQuality.Weak ? 0.6f : 0.9f,
+            });
+        }
 
         void Add(EffectKind kind, Vector2 at, float amount, Color color, float life, Vector2 to = default) {
             _effects.Add(new Effect {
@@ -288,19 +762,42 @@ namespace GameProject {
             });
         }
 
-        enum EffectKind { Damage, Muzzle, Ring }
+        enum EffectKind { Damage, Muzzle, Burst, Shove }
 
         struct Effect {
             public EffectKind Kind;
             public Vector2 At;
             public Vector2 To;
             public float Amount;
+            public HitQuality Quality;
             public Color Color;
+            public float Drift;
             public float Life;
             public float Max;
         }
 
+        struct TowerAnim {
+            public bool Carried;
+            public Hex At;
+            public ITween<float> Pop;
+        }
+
+        struct LaneAnim {
+            public LanePhase Phase;
+            public float Wave;
+            public int Hue;
+        }
+
+        struct CoreAnim {
+            public float Flash;
+        }
+
         readonly List<Effect> _effects = [];
+        readonly Dictionary<int, TowerAnim> _towers = [];
+        readonly Dictionary<int, LaneAnim> _lanes = [];
+        readonly Dictionary<int, CoreAnim> _cores = [];
+        readonly HashSet<int> _keep = [];
+        readonly List<int> _drop = [];
         float _time;
         float _trauma;
     }
