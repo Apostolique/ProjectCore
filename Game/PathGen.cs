@@ -56,14 +56,14 @@ namespace GameProject {
 
         /// Multiplier for stepping onto a hex another lane already uses. Crossings are drawn as
         /// overpasses and are fine, so this discourages rather than forbids.
-        public const float LaneOverlapCost = 0.2f;
+        public const float LaneOverlapCost = 0.10f;
 
         /// Multiplier for a hex merely next to another lane.
         public const float LaneNearCost = 0.8f;
 
         /// Extra multiplier when the previous hex was also on another lane. This is what actually
         /// breaks up long shared stretches, as opposed to single hex crossings.
-        public const float LaneRunCost = 0.1f;
+        public const float LaneRunCost = 0.02f;
 
         /// Multiplier for the outer ring of the board. Towers only reach a rim lane from one side,
         /// so a lane that hugs the edge wastes the ground beside it.
