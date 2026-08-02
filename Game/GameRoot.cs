@@ -152,6 +152,8 @@ namespace GameProject {
                     cursor, carried != null && _world.CanPlace(cursor, carried)));
             _sendBar.Draw(_sb, _assets.Font, _world, layout, GraphicsDevice.Viewport.Width);
             _upgrades.Draw(_sb, _assets.Font, _world, layout);
+            Leaderboard.Draw(_sb, _assets.Font, _world, layout, Scores, _lastRun,
+                GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
             _lobby.Draw(_sb, _assets.Font, GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
             _sb.End();
 
@@ -192,6 +194,7 @@ namespace GameProject {
             _mode = Drag.None;
             _paused = false;
             _focus = 1f;
+            _lastRun = null;
         }
 
         void HandleFocus(float dt) {
@@ -404,12 +407,15 @@ namespace GameProject {
 
         void RecordRun() {
             Net.SendOver(_world.Score);
-            Scores.Add(new Run {
+            // The panel marks this run in the table, and Scores sorts and trims, so the instance
+            // is what identifies it rather than the rank it had going in.
+            _lastRun = new Run {
                 Wave = _world.Wave,
                 Score = _world.Score,
                 Kills = _world.Kills,
                 Date = DateTime.Now.ToString("yyyy-MM-dd"),
-            });
+            };
+            Scores.Add(_lastRun);
             Store.Save("Scores.json", Scores, JsonContext.Default.Scores);
         }
 
@@ -443,6 +449,7 @@ namespace GameProject {
         Drag _mode = Drag.None;
         Hex _anchor;
         Tower? _lastClicked;
+        Run? _lastRun;
         float _lastClickAt;
         Vector2 _pressAt;
         bool _dragMoved;

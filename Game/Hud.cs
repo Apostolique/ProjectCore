@@ -40,7 +40,8 @@ namespace GameProject {
             DrawIncoming(sb, font, world, layout);
             if (focus != null) DrawTowerInfo(sb, font, layout, focus);
             if (state.Paused) DrawBanner(sb, font, layout, "Paused", "space to resume");
-            if (world.IsOver) DrawBanner(sb, font, layout, "The last core is gone", $"wave {world.Wave}, {world.Kills} kills, press R");
+            // The end of a run belongs to Leaderboard, which reports it and places it among the
+            // runs before it.
         }
 
         /// <summary>A real hex ring, since on hex the range is a ring and not a square box that
