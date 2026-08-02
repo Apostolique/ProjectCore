@@ -80,9 +80,12 @@ namespace GameProject {
             foreach (SendKind kind in Net.TakeIncoming()) _world.ReceiveSend(kind);
 
             if (KeyboardCondition.Pressed(Keys.O)) _lobby.Toggle();
+            // Read before Update for the same reason as the offer below: a click that closes a
+            // panel must not also land on the board behind it.
+            bool lobbyOpen = _lobby.IsOpen;
             _lobby.Update(view.Width, view.Height, Mouse, MouseCondition.Pressed(MouseButton.LeftButton));
 
-            if (!_lobby.IsOpen) {
+            if (!lobbyOpen) {
                 SendKind? send = _sendBar.Update(_world, layout, view.Width, Mouse,
                     MouseCondition.Pressed(MouseButton.LeftButton));
                 if (send != null && _world.SpendSend(send.Value)) {
@@ -101,13 +104,16 @@ namespace GameProject {
             }
 
             _upgrades.Track(Mouse);
-            bool bought = false;
-            if (!_lobby.IsOpen && _upgrades.IsOpen(_world)) {
-                bought = _upgrades.Update(_world, layout, Mouse, MouseCondition.Pressed(MouseButton.LeftButton)) != null;
-                if (bought) _assets.Play(Sfx.Ice, 0.5f);
+            // Taking a card clears the offer, so asking again below would let the same click
+            // through to the board and place whatever was in hand on the hex under the card.
+            bool offerOpen = _upgrades.IsOpen(_world);
+            if (!lobbyOpen && offerOpen) {
+                if (_upgrades.Update(_world, layout, Mouse, MouseCondition.Pressed(MouseButton.LeftButton)) != null) {
+                    _assets.Play(Sfx.Ice, 0.5f);
+                }
             }
 
-            if (!_lobby.IsOpen && !_upgrades.IsOpen(_world) && !_sendBar.Consumed) {
+            if (!lobbyOpen && !offerOpen && !_sendBar.Consumed) {
                 if (KeyboardCondition.Pressed(Keys.Escape) && _mode == Drag.None && !_selection.Any) Exit();
                 if (KeyboardCondition.Pressed(Keys.R)) Restart();
                 if (KeyboardCondition.Pressed(Keys.Space)) _paused = !_paused;
@@ -118,7 +124,7 @@ namespace GameProject {
                 _slow = false;
             }
 
-            float scale = _paused || _lobby.IsOpen || _world.IsOver ? 0f : (_slow ? SlowScale : 1f);
+            float scale = _paused || lobbyOpen || _world.IsOver ? 0f : (_slow ? SlowScale : 1f);
             _world.Update(dt * scale);
 
             // Throttled to about 2 Hz inside Net, and skipped entirely when nothing changed.
@@ -258,6 +264,17 @@ namespace GameProject {
         /// rather than one at a time.
         /// </summary>
         void SettleCarried() {
+            // A wave clearing mid-drag opens the upgrade panel, which gates this whole method, so
+            // the mouse release lands on a frame that never reads it. Carrying then waits forever
+            // for a release that already happened. Both states below need the button down, so if
+            // it is up the release went missing and the drag resolves without it.
+            if (!MouseCondition.Held(MouseButton.LeftButton)) {
+                // Keeping it in hand preserves the move that was underway, and the next click puts
+                // it down, which is the click-then-click path the game already has.
+                if (_mode == Drag.Carrying) _mode = Drag.Held;
+                else if (_mode == Drag.Boxing) _mode = Drag.None;
+            }
+
             bool holding = _mode is Drag.Carrying or Drag.Held;
 
             // A lane going live shoves whatever is standing on it, held or not, so the board can
