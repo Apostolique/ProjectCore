@@ -66,3 +66,6 @@ monodroid*.msi
 
 apos-docs/
 artifacts/
+
+# Screenshots from PROJECTCORE_SHOTS and F12.
+shot-*.png

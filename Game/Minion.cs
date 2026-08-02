@@ -1,195 +1,166 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using GameProject.Towers;
-using GameProject.UI;
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Graphics;
-using MonoGame.Extended;
 
 namespace GameProject {
+    public enum MinionKind { Swarm, Armored, Shielded, Boss }
+
+    public enum DamageKind { Direct, Burn }
+
     /// <summary>
-    /// Goal: Base class for the game's minions.
+    /// Walks a <see cref="Lane"/> from its spawn to its core. Each kind carries a different
+    /// defense rather than a different pile of hit points, so which tower answers it is something
+    /// you read off the wave instead of a table in a tooltip.
     /// </summary>
-    class Minion {
-        public Minion(float x, float y, Utility.MinionType type) {
-            Position = new Vector2(x, y);
-            _inBetween = 0;
-            _distanceTraveled = 0;
-            _waypoints = [];
-            _stackFlamethrowers = [];
-            _fireClock = new CoolDownTimer(1);
-            _fireClock.Reset();
-            _type = type;
+    public class Minion {
+        /// <summary>Damage below this fraction of the raw hit reads as the wrong tool.</summary>
+        const float WeakRatio = 0.35f;
+        /// <summary>Getting this much of a hit through a defended target reads as the right one.</summary>
+        const float GoodRatio = 0.85f;
+        const float ShieldRegenDelay = 2.5f;
 
-            if (_type == Utility.MinionType.Fast) {
-                _hp = Utility.FastMinionHP;
-                MaxHP = Utility.FastMinionHP;
-                _speed = 0.002f;
-                _radius = 0.2f;
-            } else if (_type == Utility.MinionType.Slow) {
-                _hp = Utility.SlowMinionHP;
-                MaxHP = Utility.SlowMinionHP;
-                _speed = 0.0005f;
-                _radius = 0.4f;
-            } else if (_type == Utility.MinionType.Boss) {
-                _hp = Utility.BossMinionHp;
-                MaxHP = Utility.BossMinionHp;
-                _speed = 0.0001f;
-                _radius = 0.6f;
-            }
-            _healthBar = new HealthBar(this);
-        }
+        public readonly MinionKind Kind;
+        public readonly float MaxHp;
+        public readonly float MaxShield;
+        public readonly float Armor;
+        public readonly float Speed;
+        public readonly float Radius;
+        /// <summary>What a leak costs the core this lane runs to.</summary>
+        public readonly float Damage;
+        public readonly int Bounty;
 
-        public Vector2 Position { get; set; }
-
+        public float Hp;
+        public float Shield;
+        /// <summary>How far along the lane, in hexes. Real distance, so "furthest along" means it.</summary>
+        public float Progress;
+        public Vector2 At;
+        public Lane Lane;
         public bool Dead;
-        public float MaxHP;
+        public bool Leaked;
 
-        public float DistanceTraveled => _distanceTraveled;
-        public bool IsMoving => _waypoints.Count > 0;
-        public bool IsOnFire => _stackFlamethrowers.Count > 0;
+        float _shieldQuiet;
+        float _burnTick;
+        readonly List<Burn> _burns = [];
 
-        public float Radius => _radius;
+        public Minion(MinionKind kind, Lane lane, float scale) {
+            Kind = kind;
+            Lane = lane;
 
-        public float HP => _hp;
+            (MaxHp, MaxShield, Armor, Speed, Radius, Damage, Bounty) = kind switch {
+                MinionKind.Swarm    => (14f,    0f,  0f, 2.30f, 0.26f,  4f,  1),
+                MinionKind.Armored  => (130f,   0f,  9f, 0.85f, 0.42f, 10f,  3),
+                MinionKind.Shielded => (55f,   85f,  0f, 1.35f, 0.36f,  8f,  3),
+                MinionKind.Boss     => (2600f, 320f, 12f, 0.45f, 0.70f, 40f, 40),
+                _ => (10f, 0f, 0f, 1f, 0.3f, 1f, 1),
+            };
 
-        public Utility.MinionType Type => _type;
-        public int FireStacks => _stackFlamethrowers.Count;
-
-        public void MoveTo(Vector2 b) {
-            Position = b;
-            _waypoints.Clear();
+            // Only the pools scale with the wave. Armor stays flat so the counter it teaches keeps
+            // meaning the same thing on wave 30 as it did on wave 3.
+            MaxHp *= scale;
+            MaxShield *= scale;
+            Hp = MaxHp;
+            Shield = MaxShield;
+            At = lane.PositionAt(0f);
         }
-        public void WalkTo(Vector2 b) {
-            if (_waypoints.Count > 0) {
-                Waypoint waypoint = new Waypoint(_waypoints.Last().Target, b, Vector2.Distance(_waypoints.Last().Target, b));
-                _waypoints.Add(waypoint);
+
+        public bool IsBurning => _burns.Count > 0;
+        public int BurnStacks => _burns.Count;
+        public float ShieldFraction => MaxShield <= 0f ? 0f : Shield / MaxShield;
+        public float HpFraction => Hp / MaxHp;
+
+        /// <summary>
+        /// Applies a hit and reports how well it landed. Burn ignores both armor and shields,
+        /// which is the whole reason the flamethrower answers the shielded ones.
+        /// </summary>
+        public HitQuality TakeDamage(float amount, DamageKind kind) {
+            if (Dead || amount <= 0f) return HitQuality.Normal;
+
+            float dealt;
+            if (kind == DamageKind.Burn) {
+                dealt = amount;
+                Hp -= dealt;
             } else {
-                Waypoint waypoint = new Waypoint(Position, b, Vector2.Distance(Position, b));
-                _waypoints.Add(waypoint);
+                _shieldQuiet = 0f;
+                if (Shield > 0f) {
+                    // A shield eats the whole hit no matter how big, so chipping it with one
+                    // enormous sniper round is the wrong answer by construction.
+                    dealt = MathF.Min(Shield, amount);
+                    Shield -= dealt;
+                    return Quality(dealt, amount);
+                }
+                dealt = MathF.Max(1f, amount - Armor);
+                Hp -= dealt;
             }
+
+            if (Hp <= 0f) Dead = true;
+            return Quality(dealt, amount);
         }
-        public void FollowPath(Path p) {
-            if (p.Count() > 0) {
-                Tile t = p.First();
-                Vector2 v1 = new Vector2(t.X + 0.5f, t.Y + 0.5f);
-                MoveTo(v1);
-                for (int i = 1; i < p.Count(); i++) {
-                    Vector2 v2 = new Vector2(p.pathway[i].X + 0.5f, p.pathway[i].Y + 0.5f);
-                    WalkTo(v2);
+
+        HitQuality Quality(float dealt, float raw) {
+            float ratio = dealt / raw;
+            if (ratio <= WeakRatio) return HitQuality.Weak;
+            bool defended = Armor > 0f || MaxShield > 0f;
+            return defended && ratio >= GoodRatio ? HitQuality.Good : HitQuality.Normal;
+        }
+
+        /// <summary>Refreshes this tower's burn rather than stacking a second one from the same
+        /// tower, so more flamethrowers beats one flamethrower firing more.</summary>
+        public void AddBurn(int towerId, float dps, float duration) {
+            for (int i = 0; i < _burns.Count; i++) {
+                if (_burns[i].TowerId == towerId) {
+                    _burns[i] = new Burn(towerId, dps, duration);
+                    return;
                 }
             }
+            _burns.Add(new Burn(towerId, dps, duration));
         }
-        public void TakeDamage(int damage) {
-            _hp -= damage;
-            if(_hp < 0) {
-                Dead = true;
+
+        public void Update(float dt, EventQueue events) {
+            if (Dead) return;
+
+            Progress += Speed * dt;
+            if (Progress >= Lane.Length - 1f) {
+                Progress = Lane.Length - 1f;
+                Leaked = true;
             }
-        }
+            At = Lane.PositionAt(Progress);
 
-        public bool IsInTile(int iX, int iY) {
-            Rectangle tileBoundingBox = new Rectangle(iX, iY, 1, 1);
-            Vector2 circleDistance = new Vector2(Math.Abs(Position.X - iX), Math.Abs(Position.Y - iY));
-            if (circleDistance.X > (tileBoundingBox.Width / 2f + _radius))
-                return false;
-            if (circleDistance.Y > (tileBoundingBox.Height / 2f + _radius))
-                return false;
-
-            if (circleDistance.X <= (tileBoundingBox.Width / 2f))
-                return true;
-            if (circleDistance.Y <= (tileBoundingBox.Height / 2f))
-                return true;
-
-            double cornerDistance_sq = Math.Pow(circleDistance.X - tileBoundingBox.Width / 2f, 2f) + Math.Pow(circleDistance.Y - tileBoundingBox.Height / 2f, 2f);
-
-            return cornerDistance_sq <= (_radius * _radius);
-        }
-        public bool CollidesWithBullet(Vector2 bulletOrigin , float bulletRadius) {
-            var totalRadius = _radius + bulletRadius;
-            var dX = Position.X - bulletOrigin.X;
-            var dY = Position.Y - bulletOrigin.Y;
-            return dX * dX + dY * dY <= totalRadius * totalRadius;
-        }
-        public void Update(GameTime gameTime) {
-            _distanceTraveled += _speed + (float)gameTime.ElapsedGameTime.TotalMilliseconds;
-            _inBetween += _speed * (float)gameTime.ElapsedGameTime.TotalMilliseconds;
-            while (_waypoints.Count > 0 && _inBetween >= _waypoints.First().Distance) {
-                _inBetween -= _waypoints[0].Distance;
-                _waypoints.RemoveAt(0);
+            for (int i = _burns.Count - 1; i >= 0; i--) {
+                Burn b = _burns[i];
+                b.Remaining -= dt;
+                if (b.Remaining <= 0f) _burns.RemoveAt(i);
+                else _burns[i] = b;
             }
-            if (_waypoints.Count > 0) {
-                _inBetween = Math.Min(_waypoints[0].Distance, _inBetween);
-                Position = Vector2.Lerp(_waypoints[0].Start, _waypoints[0].Target, _inBetween / _waypoints[0].Distance);
+
+            if (_burns.Count > 0) {
+                _burnTick += dt;
+                while (_burnTick >= BurnInterval) {
+                    _burnTick -= BurnInterval;
+                    float total = 0f;
+                    foreach (Burn b in _burns) total += b.Dps * BurnInterval;
+                    HitQuality q = TakeDamage(total, DamageKind.Burn);
+                    events.Add(new SimEvent(SimEventKind.Hit, At, total, q));
+                    if (Dead) return;
+                }
             } else {
-                _inBetween = 0;
+                _burnTick = 0f;
             }
-            _fireClock.Update(gameTime);
 
-            for (int i = _stackFlamethrowers.Count - 1; i >= 0; i--) {
-                _stackFlamethrowers[i].FireTimer.Update(gameTime);
-                if (_stackFlamethrowers[i].FireTimer.IsExpired) {
-                    _stackFlamethrowers.RemoveAt(i);
+            if (MaxShield > 0f && Shield < MaxShield) {
+                _shieldQuiet += dt;
+                if (_shieldQuiet >= ShieldRegenDelay) {
+                    Shield = MathF.Min(MaxShield, Shield + MaxShield * ShieldRegenPerSecond * dt);
                 }
             }
-
-            if (_fireClock.IsExpired) {
-                foreach (FireStack fs in _stackFlamethrowers) {
-                    TakeDamage(fs.FlameThrower.Damage);
-                }
-                _fireClock.Reset();
-            }
-        }
-        public void Draw(SpriteBatch s) {
-            Vector2 tempP = new Vector2(Utility.GameToScreen(Position.X), Utility.GameToScreen(Position.Y));
-            if (_type == Utility.MinionType.Fast) {
-                s.DrawCircle(new CircleF(tempP, _radius * Utility.Board.GridSize), 8, Color.Green, 0.1f * Utility.Board.GridSize);
-                s.DrawCircle(new CircleF(tempP, _radius * Utility.Board.GridSize), 8, Color.Black, 2f);
-            } else if (_type == Utility.MinionType.Slow) {
-                s.DrawCircle(new CircleF(tempP, _radius * Utility.Board.GridSize), 8, Color.Orange, _radius * Utility.Board.GridSize);
-                s.DrawCircle(new CircleF(tempP, _radius * Utility.Board.GridSize), 8, Color.Black, 0.1f * Utility.Board.GridSize);
-            } else {
-                s.DrawCircle(new CircleF(tempP, _radius * Utility.Board.GridSize), 8, Color.Black, (_radius + 1f) * Utility.Board.GridSize);
-                s.DrawCircle(new CircleF(tempP, _radius * Utility.Board.GridSize), 8, Color.Red, (_radius + 0.8f) * Utility.Board.GridSize);
-            }
-            _healthBar.Draw(s);
         }
 
-        public void AddFireStack(FlameThrower f) {
-            bool added = false;
-            for (int i = 0; i < _stackFlamethrowers.Count; i++) {
-                if (_stackFlamethrowers[i].FlameThrower == f) {
-                    FireStack fs = new FireStack(f, new CoolDownTimer(FlameThrower.BurnTime));
-                    fs.FireTimer.Reset();
-                    _stackFlamethrowers[i] = fs;
-                    added = true;
-                }
-            }
-            if (!added) {
-                FireStack fs = new FireStack(f, new CoolDownTimer(FlameThrower.BurnTime));
-                fs.FireTimer.Reset();
-                _stackFlamethrowers.Add(fs);
-            }
-        }
+        const float BurnInterval = 0.5f;
+        const float ShieldRegenPerSecond = 0.28f;
 
-        struct Waypoint(Vector2 start, Vector2 target, float distance) {
-            public Vector2 Start = start;
-            public Vector2 Target = target;
-            public float Distance = distance;
+        struct Burn(int towerId, float dps, float remaining) {
+            public readonly int TowerId = towerId;
+            public readonly float Dps = dps;
+            public float Remaining = remaining;
         }
-        struct FireStack(FlameThrower flameThrower, CoolDownTimer fireTimer) {
-            public FlameThrower FlameThrower = flameThrower;
-            public CoolDownTimer FireTimer = fireTimer;
-        }
-        readonly List<Waypoint> _waypoints;
-        readonly float _speed;
-        readonly float _radius;
-        float _inBetween;
-        float _distanceTraveled;
-        readonly HealthBar _healthBar;
-        readonly List<FireStack> _stackFlamethrowers;
-        readonly CoolDownTimer _fireClock;
-        float _hp;
-        readonly Utility.MinionType _type;
     }
 }
