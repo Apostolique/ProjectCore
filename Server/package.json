@@ -1,0 +1,14 @@
+{
+  "name": "projectcore-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WebSocket relay that pairs ProjectCore players and forwards what they send each other.",
+  "scripts": {
+    "dev": "wrangler dev --port 8090",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4.118.0"
+  }
+}
