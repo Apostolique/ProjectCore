@@ -19,18 +19,41 @@ namespace GameProject {
     /// with <see cref="Overcharge"/>, so standing still is the weak state and the game is a
     /// rotation of repositioning rather than a build order.
     /// </summary>
-    public class Tower(int id, TowerKind kind, Hex at) {
-        public const float OverchargeTime = 3.0f;
+    public class Tower(int id, TowerKind kind, Hex at, Mods mods) {
+        /// <summary>
+        /// Long enough that a player working the whole board keeps most towers in it. A player has
+        /// one pair of hands and the tower cap runs to six, so a window shorter than the time it
+        /// takes to get back round to a tower is a window that is never up, and the mechanic the
+        /// game is built on stops paying.
+        /// </summary>
+        public const float OverchargeTime = 5.0f;
         /// <summary>Cooldown ticks this much faster while overcharged.</summary>
         public const float OverchargeRate = 2.0f;
+        /// <summary>Hexes a tower has to actually cross for the landing to count. Overcharge is
+        /// worth about double fire rate, so with no floor here the strongest play is to jiggle a
+        /// tower on its own doorstep forever, which is the opposite of the repositioning it exists
+        /// to reward. A settle alone cannot fix that: any sub-second cost loses to a five second
+        /// window at double rate.</summary>
+        public const int OverchargeReach = 2;
+        /// <summary>Seconds a tower spends settling before it fires again, so a reposition costs
+        /// something even when it lands somewhere better.</summary>
+        public const float LandSettle = 0.25f;
         public const float RetypeTime = 1.0f;
         public const float ShoveStun = 0.55f;
 
+        /// <summary>
+        /// Three answers to three defenses, and each one is meant to be useless at the other two.
+        /// Shotgun damage sits just under swarm hp so a blast clears a pack, and just under armor
+        /// so the same blast ticks for 1 against a walker. Sniper damage sits just over armored hp
+        /// so one round is one kill, and its cooldown sits above the shield regen delay so it can
+        /// never work a shield down. Burn ignores both, so it is the only thing that reaches a
+        /// shielded minion's hp, and it is slow enough to be the wrong call anywhere else.
+        /// </summary>
         public static TowerStats Stats(TowerKind kind) => kind switch {
-            //                    cooldown min max damage cone burnDps burnTime
-            TowerKind.Shotgun     => new(1.15f, 0, 3, 8f,   46f, 0f,  0f),
-            TowerKind.Sniper      => new(4.20f, 2, 9, 340f,  0f, 0f,  0f),
-            TowerKind.Flamethrower => new(0.55f, 0, 2, 0f,   0f, 17f, 3f),
+            //                     cooldown min max damage cone burnDps burnTime
+            TowerKind.Shotgun      => new(0.90f, 0, 3,  32f, 65f,  0f,  0f),
+            TowerKind.Sniper       => new(3.20f, 2, 9, 280f,  0f,  0f,  0f),
+            TowerKind.Flamethrower => new(0.50f, 0, 2,   0f,  0f, 10f, 2.5f),
             _ => new(1f, 0, 1, 1f, 0f, 0f, 0f),
         };
 
@@ -50,13 +73,30 @@ namespace GameProject {
         public Vector2 Aim;
         public bool HasTarget;
 
-        public TowerStats Current => Stats(Kind);
+        /// <summary>The tuned base, bent by whatever has been picked up over the run. Upgrades apply
+        /// to every tower rather than one, so a tower you must never move never exists.</summary>
+        public TowerStats Current {
+            get {
+                TowerStats s = Stats(Kind);
+                return s with {
+                    Cooldown = s.Cooldown * _mods.CooldownScale,
+                    MaxRange = s.MaxRange + _mods.ExtraRange,
+                    Damage = s.Damage * _mods.DamageScale,
+                    ConeDegrees = s.ConeDegrees > 0f ? s.ConeDegrees + _mods.ConeBonus : 0f,
+                    BurnDps = s.BurnDps * _mods.DamageScale,
+                    BurnTime = s.BurnTime > 0f ? s.BurnTime + _mods.BurnTimeBonus : 0f,
+                };
+            }
+        }
+
         public bool Idle => Carried || Stun > 0f || Retyping > 0f;
         public bool IsOvercharged => Overcharge > 0f;
-        public float OverchargeFraction => Math.Clamp(Overcharge / OverchargeTime, 0f, 1f);
+        public float OverchargeFraction => Math.Clamp(Overcharge / MathF.Max(_mods.OverchargeTime, 0.001f), 0f, 1f);
         public float CooldownFraction => Math.Clamp(1f - Cooldown / MathF.Max(Current.Cooldown, 0.001f), 0f, 1f);
-        public float RetypeFraction => Math.Clamp(1f - Retyping / RetypeTime, 0f, 1f);
+        public float RetypeFraction => Math.Clamp(1f - Retyping / MathF.Max(_mods.RetypeTime, 0.001f), 0f, 1f);
         public Vector2 Axial => At.Axial;
+
+        readonly Mods _mods = mods;
 
         public void PickUp() {
             Carried = true;
@@ -64,22 +104,28 @@ namespace GameProject {
         }
 
         /// <summary>Landing is what grants Overcharge, whether you placed it there or something
-        /// shoved it there.</summary>
+        /// shoved it there. Only a landing that crossed real ground counts.</summary>
         public void Land(Hex where) {
+            bool travelled = Hex.Distance(At, where) >= OverchargeReach;
             At = where;
             Carried = false;
-            Overcharge = OverchargeTime;
+            if (travelled) Overcharge = _mods.OverchargeTime;
+            Stun = MathF.Max(Stun, _mods.LandSettle);
         }
 
+        /// <summary>A shove always counts, however short it was. The board moved the tower rather
+        /// than the player, and a knock that left you worse off than standing still would make the
+        /// lane spawning under you a punishment instead of a rearrangement.</summary>
         public void Shove(Hex where) {
             Land(where);
+            Overcharge = _mods.OverchargeTime;
             Stun = ShoveStun;
         }
 
         public void Retype(TowerKind kind) {
             if (kind == Kind) return;
             Kind = kind;
-            Retyping = RetypeTime;
+            Retyping = _mods.RetypeTime;
             Cooldown = MathF.Max(Cooldown, Stats(kind).Cooldown * 0.5f);
         }
 
@@ -96,7 +142,7 @@ namespace GameProject {
             }
 
             if (Cooldown > 0f) {
-                Cooldown = MathF.Max(0f, Cooldown - dt * (IsOvercharged ? OverchargeRate : 1f));
+                Cooldown = MathF.Max(0f, Cooldown - dt * (IsOvercharged ? _mods.OverchargeRate : 1f));
             }
 
             if (Cooldown > 0f) return;

@@ -10,12 +10,23 @@ namespace GameProject {
     public class Core(int id, Hex at, float maxHp) {
         public readonly int Id = id;
         public readonly Hex At = at;
-        public readonly float MaxHp = maxHp;
 
+        public float MaxHp = maxHp;
         public float Hp = maxHp;
         public bool Alive => Hp > 0f;
         public float Fraction => Math.Clamp(Hp / MaxHp, 0f, 1f);
         public Vector2 Axial => new Vector2(At.Q, At.R);
+
+        /// <summary>Repairs a core that is still standing. A dead one stays dead, or losing the
+        /// last two would be something an upgrade could undo.</summary>
+        public void Heal(float amount) {
+            if (Alive) Hp = Math.Min(MaxHp, Hp + amount);
+        }
+
+        public void Reinforce(float amount) {
+            MaxHp += amount;
+            if (Alive) Hp += amount;
+        }
 
         /// <summary>Returns true when this hit is the one that killed it.</summary>
         public bool Damage(float amount) {

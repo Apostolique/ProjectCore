@@ -17,16 +17,56 @@ namespace GameProject {
         /// <summary>Waves a lane lives before it retires, so the map keeps rearranging.</summary>
         public const int LaneLife = 3;
         public const float BreatherTime = 6f;
-        public const float CoreHp = 100f;
+        /// <summary>Four of these is the whole run's error budget. A leak costs 2 to 30, so a core
+        /// absorbs a wave's worth of chip damage several times over before it goes, and losing one
+        /// is a beat rather than a surprise.</summary>
+        public const float CoreHp = 120f;
         /// <summary>How far from its core a lane may enter the board, in hexes. The floor keeps a
         /// lane long enough to be worth defending, the ceiling keeps it readable.</summary>
         public const int MinLaneReach = 5;
         public const int MaxLaneReach = 9;
+        public const int BossEvery = 5;
+        /// <summary>
+        /// Per-wave multiplier on enemy pools. Multiplicative so runs spread out over a band of
+        /// waves instead of all dying on the same one, and low because nothing on the player's side
+        /// compounds yet: the tower cap doubles across a whole run and that is the entire supply
+        /// curve. Every point of this is difficulty the player has no answer to.
+        /// </summary>
+        public const float HpScalePerWave = 1.12f;
+
+        /// <summary>Spawn points the whole wave gets, split across the lanes rather than handed to
+        /// each. Lane count already grows, and a per-lane budget on top of that made total volume
+        /// grow quadratically while tower count grew linearly.</summary>
+        public static int WaveBudget(int wave) => 20 + wave * 9;
+
+        public static int LaneCount(int wave) => Math.Min(MaxLanes, 2 + wave / 4);
+
+        /// <summary>Spawn points a kind costs, priced by how many tower-seconds its counter needs
+        /// to clear it. Without this an armored walker cost three times a swarm and took thirty
+        /// times the work, so every wave past the unlock was a step change rather than a ramp.</summary>
+        public static int Cost(MinionKind kind) => kind switch {
+            MinionKind.Swarm => 1,
+            MinionKind.Armored => 8,
+            MinionKind.Shielded => 4,
+            _ => 30,
+        };
+
+        public const int MaxNodes = 2;
+        public const float NodeInterval = 7f;
+        /// <summary>Hexes a node keeps away from every core, so mining is a trip off the fight.</summary>
+        public const int NodeCoreClearance = 4;
 
         public readonly List<Core> Cores = [];
         public readonly List<Lane> Lanes = [];
         public readonly List<Tower> Towers = [];
+        public readonly List<Node> Nodes = [];
         public readonly EventQueue Events = new();
+
+        /// <summary>What the run has bent so far. Towers read this instead of their constants.</summary>
+        public readonly Mods Mods = new();
+        public readonly List<UpgradeId> Taken = [];
+        /// <summary>The three picks sitting between waves. Empty means the game is running.</summary>
+        public List<Upgrade> Offer = [];
 
         public WorldPhase Phase { get; private set; } = WorldPhase.Breather;
         public int Wave { get; private set; }
@@ -37,7 +77,7 @@ namespace GameProject {
 
         /// <summary>The budget grows with the number of simultaneous threats, so a tower stays
         /// scarce relative to what is attacking.</summary>
-        public int MaxTowers => Math.Max(2, LiveLaneCount + 1);
+        public int MaxTowers => Math.Max(2, LiveLaneCount + 1) + Mods.ExtraTowers;
         public int LiveLaneCount => Lanes.Count(l => l.Phase != LanePhase.Gone);
         public bool IsOver => Phase == WorldPhase.Over;
         public float BreatherRemaining => MathF.Max(0f, BreatherTime - PhaseTime);
@@ -46,6 +86,9 @@ namespace GameProject {
             _rng = new Random(seed);
             PlaceCores();
             CacheEdges();
+            for (int row = 0; row < Rows; row++) {
+                for (int col = 0; col < Cols; col++) _all.Add(Hex.FromOffset(col, row));
+            }
             PhaseTime = BreatherTime - 2.5f;
         }
 
@@ -109,7 +152,7 @@ namespace GameProject {
         }
 
         public Tower AddTower(TowerKind kind, Hex at) {
-            Tower t = new Tower(_nextTowerId++, kind, at);
+            Tower t = new Tower(_nextTowerId++, kind, at, Mods);
             t.Land(at);
             Towers.Add(t);
             Events.Add(new SimEvent(SimEventKind.TowerLanded, t.Axial, Id: t.Id));
@@ -133,6 +176,7 @@ namespace GameProject {
             GrantTowers();
             foreach (Tower t in Towers) t.Update(dt, this, Events);
 
+            UpdateNodes(dt);
             Harvest();
             Retire();
 
@@ -140,6 +184,7 @@ namespace GameProject {
                 Phase = WorldPhase.Breather;
                 PhaseTime = 0f;
                 Score += 25 * Wave;
+                Offer = Upgrades.Offer(_rng);
                 Events.Add(new SimEvent(SimEventKind.WaveCleared, Vector2.Zero, Id: Wave));
             }
 
@@ -148,6 +193,75 @@ namespace GameProject {
                 Events.Add(new SimEvent(SimEventKind.GameOver, Vector2.Zero, Id: Wave));
             }
         }
+
+        /// <summary>
+        /// Nodes appear out where the lanes are not, and pay only while a tower stands on one.
+        /// Pulling a tower off the fight to mine is the whole decision, and it works because the
+        /// tower budget is tight enough that a tower leaving is felt the moment it goes.
+        /// </summary>
+        void UpdateNodes(float dt) {
+            for (int i = Nodes.Count - 1; i >= 0; i--) {
+                Node n = Nodes[i];
+                n.Remaining -= dt;
+
+                Tower? holder = TowerAt(n.At);
+                n.Holder = holder;
+                if (holder != null && holder.Stun <= 0f) {
+                    float earned = n.Yield * Mods.NodeYield * dt;
+                    n.Mined += earned;
+                    Charge += earned;
+                }
+
+                if (n.Expired) {
+                    Nodes.RemoveAt(i);
+                    Events.Add(new SimEvent(SimEventKind.NodeGone, n.Axial, n.Mined));
+                }
+            }
+
+            _nodeTimer -= dt;
+            if (_nodeTimer <= 0f && Nodes.Count < MaxNodes) {
+                _nodeTimer = NodeInterval;
+                SpawnNode();
+            }
+        }
+
+        void SpawnNode() {
+            List<Hex> spots = [];
+            foreach (Hex h in _all) {
+                if (!CanPlace(h)) continue;
+                // Far enough from every core that mining is a trip rather than a step sideways,
+                // and clear of the lanes so it is quiet ground by construction.
+                int toCore = LiveCores().Select(c => Hex.Distance(h, c.At)).DefaultIfEmpty(0).Min();
+                if (toCore < NodeCoreClearance) continue;
+                if (Lanes.Any(l => l.Phase != LanePhase.Gone && l.Hexes.Any(x => Hex.Distance(x, h) <= 1))) continue;
+                spots.Add(h);
+            }
+
+            if (spots.Count == 0) return;
+
+            Hex at = spots[_rng.Next(spots.Count)];
+            int distance = LiveCores().Select(c => Hex.Distance(at, c.At)).DefaultIfEmpty(0).Min();
+            float yield = Node.BaseYield * (1f + Node.YieldPerHex * distance);
+            Nodes.Add(new Node(at, Node.Life * Mods.NodeLife, yield));
+            Events.Add(new SimEvent(SimEventKind.NodeAppeared, at.Axial, yield));
+        }
+
+        /// <summary>Takes one of the three picks on offer, if there is Charge for it. Returns false
+        /// when there is not.</summary>
+        public bool Buy(UpgradeId id) {
+            int index = Offer.FindIndex(u => u.Id == id);
+            if (index < 0 || Charge < Offer[index].Cost) return false;
+
+            Charge -= Offer[index].Cost;
+            Taken.Add(id);
+            Upgrades.Apply(id, Mods, this);
+            Offer.Clear();
+            Events.Add(new SimEvent(SimEventKind.UpgradeTaken, Vector2.Zero, Id: (int)id));
+            return true;
+        }
+
+        /// <summary>Skipping is always available, so a run is never stuck behind a price.</summary>
+        public void SkipOffer() => Offer.Clear();
 
         /// <summary>
         /// Towers arrive on their own as the cap grows. There is no buy verb: the budget is
@@ -237,42 +351,45 @@ namespace GameProject {
             Wave++;
             Phase = WorldPhase.Fighting;
             PhaseTime = 0f;
+            // An unanswered offer lapses rather than holding the run open, so walking away pauses
+            // nothing and the pick is one more thing on a clock.
+            Offer.Clear();
 
             foreach (Lane l in Lanes) l.Age++;
 
-            int want = Math.Min(MaxLanes, 2 + Wave / 3);
+            int want = LaneCount(Wave);
             int alive = Lanes.Count(l => l.Age < LaneLife && l.Phase != LanePhase.Gone);
             for (int i = alive; i < want; i++) AddLane();
 
-            float scale = MathF.Pow(1.13f, Wave - 1);
-            foreach (Lane l in Lanes) {
-                if (l.Age >= LaneLife) continue;
-                Fill(l, scale);
+            float scale = MathF.Pow(HpScalePerWave, Wave - 1);
+            List<Lane> feeding = Lanes.Where(l => l.Age < LaneLife && l.Phase != LanePhase.Gone).ToList();
+            if (feeding.Count == 0) feeding = Lanes.Where(l => l.Phase != LanePhase.Gone).ToList();
+            if (feeding.Count == 0) return;
+
+            int budget = WaveBudget(Wave);
+
+            // One boss, on one lane. Every lane getting one turned a boss wave into a wall on every
+            // approach at once, which is the opposite of a beat you triage.
+            if (Wave % BossEvery == 0) {
+                feeding[_rng.Next(feeding.Count)].Enqueue(MinionKind.Boss, 1.5f, scale);
+                budget = Math.Max(feeding.Count * 4, budget - Cost(MinionKind.Boss));
             }
+
+            int share = budget / feeding.Count;
+            foreach (Lane l in feeding) Fill(l, share, scale);
 
             Events.Add(new SimEvent(SimEventKind.WaveStart, Vector2.Zero, Id: Wave));
         }
 
-        /// <summary>What a lane sends this wave. Types unlock as waves go so each counter gets
-        /// taught on its own before they start arriving mixed.</summary>
-        void Fill(Lane lane, float scale) {
-            int budget = 6 + Wave * 2;
-
-            if (Wave % 5 == 0) {
-                lane.Enqueue(MinionKind.Boss, 1.5f, scale);
-                budget /= 2;
-            }
-
+        /// <summary>Spends one lane's share of the wave.</summary>
+        void Fill(Lane lane, int budget, float scale) {
             while (budget > 0) {
+                // A pick too expensive for what is left falls back to a swarm rather than ending
+                // the share, which would leave most of a lane empty whenever armored rolled late.
                 MinionKind kind = Pick();
-                int cost = kind switch {
-                    MinionKind.Swarm => 1,
-                    MinionKind.Armored => 3,
-                    MinionKind.Shielded => 3,
-                    _ => 5,
-                };
-                if (cost > budget) break;
-                budget -= cost;
+                if (Cost(kind) > budget) kind = MinionKind.Swarm;
+                if (Cost(kind) > budget) break;
+                budget -= Cost(kind);
 
                 // Swarm arrives in a tight pack, which is what makes the shotgun's cone worth
                 // lining up instead of just pointing at whatever is closest.
@@ -281,13 +398,24 @@ namespace GameProject {
             }
         }
 
+        /// <summary>
+        /// One new defense at a time, and thinly the wave it arrives, so the counter it teaches
+        /// gets learned against a wave you can still lose ground on and survive.
+        /// </summary>
         MinionKind Pick() {
             int roll = _rng.Next(100);
-            if (Wave < 3) return MinionKind.Swarm;
-            if (Wave < 5) return roll < 65 ? MinionKind.Swarm : MinionKind.Armored;
+            if (Wave < 4) return MinionKind.Swarm;
+            if (Wave < 7) return roll < 78 ? MinionKind.Swarm : MinionKind.Armored;
+            if (Wave < 10) {
+                return roll switch {
+                    < 62 => MinionKind.Swarm,
+                    < 84 => MinionKind.Armored,
+                    _ => MinionKind.Shielded,
+                };
+            }
             return roll switch {
-                < 50 => MinionKind.Swarm,
-                < 75 => MinionKind.Armored,
+                < 55 => MinionKind.Swarm,
+                < 78 => MinionKind.Armored,
                 _ => MinionKind.Shielded,
             };
         }
@@ -303,7 +431,7 @@ namespace GameProject {
                 List<Hex>? route = BuildRoute(start, target);
                 if (route == null) continue;
 
-                Lane lane = new Lane(_nextLaneId++, route, target);
+                Lane lane = new Lane(_nextLaneId++, route, target) { TelegraphSeconds = Mods.TelegraphTime };
                 Lanes.Add(lane);
                 Events.Add(new SimEvent(SimEventKind.LaneTelegraphed, start.Axial, Id: lane.Id));
                 return;
@@ -373,6 +501,8 @@ namespace GameProject {
 
         readonly Random _rng;
         readonly List<Hex> _edges = [];
+        readonly List<Hex> _all = [];
+        float _nodeTimer = 3f;
         int _nextLaneId;
         int _nextTowerId;
     }

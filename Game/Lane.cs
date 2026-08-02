@@ -19,6 +19,9 @@ namespace GameProject {
 
         public readonly List<Hex> Hexes;
         public readonly int Id;
+        /// <summary>Set from <see cref="Mods"/> when the lane is made, since a longer warning is
+        /// something the run can buy.</summary>
+        public float TelegraphSeconds = TelegraphTime;
         public Core Target;
         public LanePhase Phase = LanePhase.Telegraph;
         public float PhaseTime;
@@ -77,7 +80,7 @@ namespace GameProject {
             PhaseTime += dt;
 
             if (Phase == LanePhase.Telegraph) {
-                if (PhaseTime >= TelegraphTime) {
+                if (PhaseTime >= TelegraphSeconds) {
                     Phase = LanePhase.Live;
                     PhaseTime = 0f;
                     events.Add(new SimEvent(SimEventKind.LaneLive, new Vector2(Start.Q, Start.R), Id: Id));

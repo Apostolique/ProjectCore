@@ -17,7 +17,11 @@ namespace GameProject {
         const float WeakRatio = 0.35f;
         /// <summary>Getting this much of a hit through a defended target reads as the right one.</summary>
         const float GoodRatio = 0.85f;
-        const float ShieldRegenDelay = 2.5f;
+        /// <summary>Quiet seconds before a shield starts coming back. Sits between the shotgun's
+        /// cooldown and the sniper's on purpose: sustained fire suppresses a shield, one huge round
+        /// every few seconds never does, so the sniper is the wrong tool by the clock as well as by
+        /// the hit rule.</summary>
+        public const float ShieldRegenDelay = 1.4f;
 
         public readonly MinionKind Kind;
         public readonly float MaxHp;
@@ -46,11 +50,17 @@ namespace GameProject {
             Kind = kind;
             Lane = lane;
 
+            // Each kind is a defense rather than a pile of hit points, so the numbers are set by
+            // the tower that answers it. Swarm hp sits just under one shotgun blast. Armor sits
+            // just over shotgun damage, so pellets tick for the 1 floor and only the sniper's one
+            // huge round clears it. A shielded minion is almost all shield and barely any hp,
+            // which is what lets burn delete it while direct damage grinds.
             (MaxHp, MaxShield, Armor, Speed, Radius, Damage, Bounty) = kind switch {
-                MinionKind.Swarm    => (14f,    0f,  0f, 2.30f, 0.26f,  4f,  1),
-                MinionKind.Armored  => (130f,   0f,  9f, 0.85f, 0.42f, 10f,  3),
-                MinionKind.Shielded => (55f,   85f,  0f, 1.35f, 0.36f,  8f,  3),
-                MinionKind.Boss     => (2600f, 320f, 12f, 0.45f, 0.70f, 40f, 40),
+                //                       hp  shield armor speed radius leak bounty
+                MinionKind.Swarm    => (  24f,   0f,  0f, 1.90f, 0.26f,  2f,  1),
+                MinionKind.Armored  => ( 210f,   0f, 34f, 0.80f, 0.42f,  9f,  4),
+                MinionKind.Shielded => (  18f, 420f,  0f, 1.25f, 0.36f,  7f,  4),
+                MinionKind.Boss     => (1250f,   0f, 40f, 0.45f, 0.70f, 30f, 40),
                 _ => (10f, 0f, 0f, 1f, 0.3f, 1f, 1),
             };
 
@@ -155,7 +165,8 @@ namespace GameProject {
         }
 
         const float BurnInterval = 0.5f;
-        const float ShieldRegenPerSecond = 0.28f;
+        /// <summary>Fraction of the pool per second, so a shield left alone is back inside two.</summary>
+        const float ShieldRegenPerSecond = 0.45f;
 
         struct Burn(int towerId, float dps, float remaining) {
             public readonly int TowerId = towerId;
