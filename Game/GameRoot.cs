@@ -41,7 +41,7 @@ namespace GameProject {
         protected override void LoadContent() {
             InputHelper.Setup(this);
             _s = new SpriteBatch(GraphicsDevice);
-            _sb = new ShapeBatch(GraphicsDevice, Content);
+            _sb = new ShapeBatch(GraphicsDevice);
             _renderTarget01 = new RenderTarget2D(GraphicsDevice, Utility.Board.GridSize * Utility.Board.Width, Utility.Board.GridSize * Utility.Board.Height);
             Utility.AssetManager = new AssetManager(Content);
             Utility.AssetManager.PlayMusic(Utility.AssetManager.BreakMusic, 0.3F);

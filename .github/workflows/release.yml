@@ -4,46 +4,45 @@ on:
   push:
     tags:
     - 'v*'
+  # So the whole thing can be exercised without minting a tag. A dispatched run
+  # builds every platform and publishes none of them.
+  workflow_dispatch:
 
 env:
   ITCH_USER_NAME: apos
   ITCH_GAME_NAME: projectcore
-  PROJECT_PATH: Platforms/DesktopGL
-  PROJECT_PATH_WEB: Platforms/BlazorGL.KNI
+  DESKTOP_PATH: Platforms/DesktopGL
+  WEB_PATH: Platforms/BlazorGL.KNI
 
 jobs:
-  build:
+  windows-linux-web:
 
     runs-on: ubuntu-24.04
 
-    env:
-      MGFXC_WINE_PATH: /home/runner/.winemonogame
-
     steps:
     - uses: actions/checkout@v4
-    - name: Setup dotnet
+    - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '9.0.x'
+        # The desktop builds target net10.0; the KNI web build targets net8.0.
+        dotnet-version: |
+          8.0.x
+          10.0.x
     - name: Get version from tag
       run: |
-        TAGVERSION=$(git describe --tags --abbrev=0)
-        echo "TAGVERSION=${TAGVERSION:1}" >> $GITHUB_ENV
-    - name: Setup Wine
-      run: |
-        sudo add-apt-repository universe
-        sudo apt update
-        sudo apt install wget curl p7zip-full wine64
-        wget -qO- https://raw.githubusercontent.com/MonoGame/monogame.github.io/1b6099cf90c4aefe311b6d8fdbcdd55fec3770aa/website/content/public/downloads/winesetup/net9_mgfxc_wine_setup.sh | sh
+        if [ "${{ github.event_name }}" = "push" ]; then
+          echo "TAGVERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+        else
+          echo "TAGVERSION=0.0.0-dev" >> $GITHUB_ENV
+        fi
     - name: Build Windows
-      run: dotnet publish ${{ env.PROJECT_PATH }} -r win-x64 -c Release --output artifacts/windows --self-contained -p:Version=${{ env.TAGVERSION }}
-    - name: Build Osx
-      run: dotnet publish ${{ env.PROJECT_PATH }} -r osx-x64 -c Release --output artifacts/osx --self-contained -p:Version=${{ env.TAGVERSION }}
+      run: dotnet publish ${{ env.DESKTOP_PATH }} -r win-x64 -c Release --output artifacts/windows --self-contained -p:Version=${{ env.TAGVERSION }}
     - name: Build Linux
-      run: dotnet publish ${{ env.PROJECT_PATH }} -r linux-x64 -c Release --output artifacts/linux --self-contained -p:Version=${{ env.TAGVERSION }}
+      run: dotnet publish ${{ env.DESKTOP_PATH }} -r linux-x64 -c Release --output artifacts/linux --self-contained -p:Version=${{ env.TAGVERSION }}
     - name: Build Web
-      run: dotnet publish ${{ env.PROJECT_PATH_WEB }} -c Release --output artifacts/web -p:Version=${{ env.TAGVERSION }}
+      run: dotnet publish ${{ env.WEB_PATH }} -c Release --output artifacts/web -p:Version=${{ env.TAGVERSION }}
     - name: Publish Windows build to itch.io
+      if: github.event_name == 'push'
       uses: yeslayla/butler-publish-itchio-action@master
       env:
         BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
@@ -52,16 +51,8 @@ jobs:
         ITCH_USER: ${{ env.ITCH_USER_NAME }}
         PACKAGE: artifacts/windows
         VERSION: ${{ env.TAGVERSION }}
-    - name: Publish OSX build to itch.io
-      uses: yeslayla/butler-publish-itchio-action@master
-      env:
-        BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
-        CHANNEL: osx
-        ITCH_GAME: ${{ env.ITCH_GAME_NAME }}
-        ITCH_USER: ${{ env.ITCH_USER_NAME }}
-        PACKAGE: artifacts/osx
-        VERSION: ${{ env.TAGVERSION }}
     - name: Publish Linux build to itch.io
+      if: github.event_name == 'push'
       uses: yeslayla/butler-publish-itchio-action@master
       env:
         BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
@@ -70,12 +61,75 @@ jobs:
         ITCH_USER: ${{ env.ITCH_USER_NAME }}
         PACKAGE: artifacts/linux
         VERSION: ${{ env.TAGVERSION }}
+    # itch.io marks a build playable in the browser when the channel name says
+    # html, and it serves the index.html sitting at the root of the package.
     - name: Publish Web build to itch.io
+      if: github.event_name == 'push'
       uses: yeslayla/butler-publish-itchio-action@master
       env:
         BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
-        CHANNEL: web
+        CHANNEL: html5
         ITCH_GAME: ${{ env.ITCH_GAME_NAME }}
         ITCH_USER: ${{ env.ITCH_USER_NAME }}
-        PACKAGE: artifacts/web
+        PACKAGE: artifacts/web/wwwroot
+        VERSION: ${{ env.TAGVERSION }}
+
+  # Assembling the bundle needs codesign, which only exists on macOS, and an
+  # unsigned Mach-O is killed on launch by Apple Silicon.
+  osx-build:
+
+    runs-on: macos-15
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '10.0.x'
+    - name: Get version from tag
+      run: |
+        if [ "${{ github.event_name }}" = "push" ]; then
+          echo "TAGVERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+        else
+          echo "TAGVERSION=0.0.0-dev" >> $GITHUB_ENV
+        fi
+    - name: Build Osx
+      run: ./Platforms/DesktopGL/package-osx.sh ${{ env.TAGVERSION }} artifacts/osx
+    # upload-artifact zips, and zip drops the executable bit off the launcher
+    # and both app hosts. tar carries the modes through intact.
+    - name: Pack bundle for transport
+      run: tar -czf osx.tar.gz -C artifacts/osx ProjectCore.app
+    - uses: actions/upload-artifact@v4
+      with:
+        name: osx
+        path: osx.tar.gz
+        if-no-files-found: error
+        retention-days: 1
+
+  # butler-publish-itchio-action is a Docker action and GitHub only runs those on
+  # Linux, so the finished bundle comes back to Ubuntu to be pushed.
+  osx-publish:
+
+    runs-on: ubuntu-24.04
+    needs: osx-build
+    if: github.event_name == 'push'
+
+    steps:
+    - name: Get version from tag
+      run: echo "TAGVERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+    - uses: actions/download-artifact@v4
+      with:
+        name: osx
+    - name: Unpack bundle
+      run: |
+        mkdir -p artifacts/osx
+        tar -xzf osx.tar.gz -C artifacts/osx
+    - name: Publish OSX build to itch.io
+      uses: yeslayla/butler-publish-itchio-action@master
+      env:
+        BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
+        CHANNEL: osx
+        ITCH_GAME: ${{ env.ITCH_GAME_NAME }}
+        ITCH_USER: ${{ env.ITCH_USER_NAME }}
+        PACKAGE: artifacts/osx
         VERSION: ${{ env.TAGVERSION }}

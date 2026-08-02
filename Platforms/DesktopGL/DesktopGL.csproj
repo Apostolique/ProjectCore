@@ -8,13 +8,19 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <MonoGamePlatform>DesktopGl</MonoGamePlatform>
     <Nullable>enable</Nullable>
-    <PublishTrimmed>true</PublishTrimmed>
     <PublishReadyToRun>false</PublishReadyToRun>
     <TieredCompilation>false</TieredCompilation>
-    <RuntimeIdentifiers>win-x64;linux-x64;osx-x64</RuntimeIdentifiers>
+    <RuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
     <NoBeautyFlag>True</NoBeautyFlag>
     <BeautyExcludes>SDL2*;libSDL2*;sdl2*;soft_oal*;openal*;MonoGame.Framework*</BeautyExcludes>
     <NoWarn>IDE0090</NoWarn>
+  </PropertyGroup>
+
+  <!-- A .app bundle hides its own contents, so there's nothing to tidy away on
+       macOS. Skipping it also leaves the host and the runtime dylibs with the
+       signatures they shipped with, which Apple Silicon refuses to run without. -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('osx'))">
+    <DisableBeauty>True</DisableBeauty>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,7 +30,7 @@
     <PackageReference Include="MonoGame.Extended" Version="5.3.1" />
     <PackageReference Include="nulastudio.NetCoreBeauty" Version="1.2.9.3" />
     <PackageReference Include="Apos.Input" Version="2.5.0" />
-    <PackageReference Include="Apos.Shapes" Version="0.5.2" />
+    <PackageReference Include="Apos.Shapes" Version="0.8.1" />
     <PackageReference Include="Apos.Tweens" Version="0.2.0" />
   </ItemGroup>
 
@@ -48,10 +54,5 @@
       <LogicalName>Icon.ico</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
-
-  <Target Name="RestoreDotnetTools" BeforeTargets="Restore">
-    <Message Text="Restoring dotnet tools" Importance="High" />
-    <Exec Command="dotnet tool restore" />
-  </Target>
 
 </Project>

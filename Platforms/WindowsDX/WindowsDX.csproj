@@ -21,7 +21,7 @@
     <PackageReference Include="MonoGame.Extended" Version="5.3.1" />
     <PackageReference Include="nulastudio.NetCoreBeauty" Version="1.2.9.3" />
     <PackageReference Include="Apos.Input" Version="2.5.0" />
-    <PackageReference Include="Apos.Shapes" Version="0.5.2" />
+    <PackageReference Include="Apos.Shapes" Version="0.8.1" />
     <PackageReference Include="Apos.Tweens" Version="0.2.0" />
   </ItemGroup>
 
@@ -45,10 +45,5 @@
       <LogicalName>Icon.ico</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
-
-  <Target Name="RestoreDotnetTools" BeforeTargets="Restore">
-    <Message Text="Restoring dotnet tools" Importance="High" />
-    <Exec Command="dotnet tool restore" />
-  </Target>
 
 </Project>
