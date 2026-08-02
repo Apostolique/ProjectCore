@@ -80,7 +80,14 @@ namespace GameProject {
             if (KeyboardCondition.Pressed(Keys.O)) _lobby.Toggle();
             _lobby.Update(view.Width, view.Height, Mouse, MouseCondition.Pressed(MouseButton.LeftButton));
 
-            if (!_lobby.IsOpen) {
+            _upgrades.Track(Mouse);
+            bool bought = false;
+            if (!_lobby.IsOpen && _upgrades.IsOpen(_world)) {
+                bought = _upgrades.Update(_world, layout, Mouse, MouseCondition.Pressed(MouseButton.LeftButton)) != null;
+                if (bought) _assets.Play(Sfx.Ice, 0.5f);
+            }
+
+            if (!_lobby.IsOpen && !_upgrades.IsOpen(_world)) {
                 if (KeyboardCondition.Pressed(Keys.Escape) && _mode == Drag.None && !_selection.Any) Exit();
                 if (KeyboardCondition.Pressed(Keys.R)) Restart();
                 if (KeyboardCondition.Pressed(Keys.Space)) _paused = !_paused;
@@ -115,6 +122,7 @@ namespace GameProject {
             Hud.Draw(_sb, _assets.Font, _world, layout,
                 new HudState(_focus, _paused, _slow, Hovered(layout),
                     _mode is Drag.Carrying or Drag.Held ? _selection.Primary : null));
+            _upgrades.Draw(_sb, _assets.Font, _world, layout);
             _lobby.Draw(_sb, _assets.Font, GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
             _sb.End();
 
@@ -367,6 +375,7 @@ namespace GameProject {
 
         readonly Selection _selection = new();
         readonly Lobby _lobby = new();
+        readonly UpgradePanel _upgrades = new();
         readonly Dictionary<int, Hex> _origins = [];
         Drag _mode = Drag.None;
         Hex _anchor;
