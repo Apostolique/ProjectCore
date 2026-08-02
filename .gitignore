@@ -69,3 +69,6 @@ artifacts/
 
 # Screenshots from PROJECTCORE_SHOTS and F12.
 shot-*.png
+
+# Python bytecode from Tools/.
+__pycache__/
