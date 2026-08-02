@@ -4,7 +4,7 @@ using Microsoft.Xna.Framework;
 
 namespace GameProject.Pages {
     public partial class Index {
-        Game _game;
+        Game? _game;
 
         protected override void OnAfterRender(bool firstRender) {
             base.OnAfterRender(firstRender);
