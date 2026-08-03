@@ -31,8 +31,8 @@ namespace GameProject {
             IsMouseVisible = true;
             Window.AllowUserResizing = true;
 
-            Settings = Store.Load("Settings.json", JsonContext.Default.Settings);
-            Scores = Store.Load("Scores.json", JsonContext.Default.Scores);
+            Settings = Store.Load(Store.SettingsFile, JsonContext.Default.Settings);
+            Scores = Store.Load(Store.ScoresFile, JsonContext.Default.Scores);
         }
 
         public static Settings Settings { get; private set; } = new();
@@ -416,7 +416,7 @@ namespace GameProject {
                 Date = DateTime.Now.ToString("yyyy-MM-dd"),
             };
             Scores.Add(_lastRun);
-            Store.Save("Scores.json", Scores, JsonContext.Default.Scores);
+            Store.Save(Store.ScoresFile, Scores, JsonContext.Default.Scores);
         }
 
         Tower? FindTower(int id) {

@@ -43,18 +43,26 @@ namespace GameProject {
         public Run? Top => Best.Count > 0 ? Best[0] : null;
     }
 
-    /// <summary>Reads and writes the json files next to the executable. The browser has no
-    /// writable directory, so there it keeps everything in memory and the defaults stand.</summary>
+    /// <summary>
+    /// Reads and writes the json files next to the executable. The browser has no writable
+    /// directory, so a host there installs <see cref="Read"/> and <see cref="Write"/> and the
+    /// same files go somewhere else under the same names. A file the host declines to keep loads
+    /// its defaults every time.
+    /// </summary>
     public static class Store {
+        public const string SettingsFile = "Settings.json";
+        public const string ScoresFile = "Scores.json";
+
+        /// <summary>Returns the stored text for a file, or null if the host has nowhere to keep
+        /// that one. Left null on desktop, where the file system answers instead.</summary>
+        public static Func<string, string?>? Read;
+        public static Action<string, string>? Write;
+
         public static T Load<T>(string name, JsonTypeInfo<T> info) where T : new() {
-#if BLAZORGL
-            return new T();
-#else
             try {
-                string path = Path(name);
-                if (System.IO.File.Exists(path)) {
-                    return JsonSerializer.Deserialize(System.IO.File.ReadAllText(path), info) ?? new T();
-                }
+                string? text = ReadText(name);
+                if (text != null) return JsonSerializer.Deserialize(text, info) ?? new T();
+
                 T fresh = new T();
                 Save(name, fresh, info);
                 return fresh;
@@ -62,16 +70,33 @@ namespace GameProject {
                 Console.WriteLine($"could not read {name}: {e.Message}");
                 return new T();
             }
-#endif
         }
 
         public static void Save<T>(string name, T value, JsonTypeInfo<T> info) {
-#if !BLAZORGL
             try {
-                System.IO.File.WriteAllText(Path(name), JsonSerializer.Serialize(value, info));
+                WriteText(name, JsonSerializer.Serialize(value, info));
             } catch (Exception e) {
                 Console.WriteLine($"could not write {name}: {e.Message}");
             }
+        }
+
+        static string? ReadText(string name) {
+            if (Read != null) return Read(name);
+#if BLAZORGL
+            return null;
+#else
+            string path = Path(name);
+            return System.IO.File.Exists(path) ? System.IO.File.ReadAllText(path) : null;
+#endif
+        }
+
+        static void WriteText(string name, string text) {
+            if (Write != null) {
+                Write(name, text);
+                return;
+            }
+#if !BLAZORGL
+            System.IO.File.WriteAllText(Path(name), text);
 #endif
         }
 
