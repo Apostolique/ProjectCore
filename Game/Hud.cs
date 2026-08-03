@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Apos.Shapes;
 using Microsoft.Xna.Framework;
@@ -13,7 +14,12 @@ namespace GameProject {
         /// <summary>The hex under the cursor. A carried tower's <see cref="Tower.At"/> is still
         /// where it was picked up from, since only landing moves it, so the preview rides this.
         Hex? Cursor = null,
-        bool CursorValid = false);
+        bool CursorValid = false,
+        IReadOnlyList<Tower>? Selected = null,
+        /// <summary>The corners of the box being dragged, in screen space, or null when there is
+        /// no box.</summary>
+        Vector2? BoxFrom = null,
+        Vector2? BoxTo = null);
 
     /// <summary>The overlay: what wave it is, how the cores are doing, and what the tower under
     /// the cursor answers. Drawn without the screen shake so the numbers stay readable.</summary>
@@ -35,10 +41,17 @@ namespace GameProject {
                 }
             }
 
+            // After the range, which tints the hexes it covers and would otherwise wash the rings
+            // out on the towers the range belongs to.
+            if (state.Selected != null) DrawSelected(sb, layout, state.Selected);
+
             DrawTopStrip(sb, font, world, layout, state);
             DrawCores(sb, world, layout);
             DrawIncoming(sb, font, world, layout);
             if (focus != null) DrawTowerInfo(sb, font, layout, focus);
+            if (state.BoxFrom != null && state.BoxTo != null) {
+                DrawBox(sb, layout, state.BoxFrom.Value, state.BoxTo.Value);
+            }
             if (state.Paused) DrawBanner(sb, font, layout, "Paused", "space to resume");
             // The end of a run belongs to Leaderboard, which reports it and places it among the
             // runs before it.
@@ -82,6 +95,32 @@ namespace GameProject {
 
             sb.FillHexagon(p, apothem, c * 0.22f, 0f, Layout.HexRotation);
             sb.BorderHexagon(p, apothem, c * 0.9f, 3f * layout.Unit, 0f, Layout.HexRotation);
+        }
+
+        /// <summary>
+        /// A ring on everything selected. Orders apply to the whole selection at once, so which
+        /// towers are in it is the difference between retyping one sniper and retyping six, and
+        /// the board has to say which it is before you press the key.
+        /// </summary>
+        static void DrawSelected(ShapeBatch sb, Layout layout, IReadOnlyList<Tower> towers) {
+            float apothem = Layout.Apothem(layout.Size) * 0.98f;
+            foreach (Tower t in towers) {
+                // A carried tower already wears its own dashed ring, and two rings on one hex read
+                // as a state the game does not have.
+                if (t.Carried) continue;
+                sb.BorderHexagon(layout.CenterOf(t.Axial), apothem, TWColor.Sky300 * 0.75f,
+                    2f * layout.Unit, 0f, Layout.HexRotation);
+            }
+        }
+
+        /// <summary>The box while it is being dragged. Without it you are picking towers by feel
+        /// and only find out what you took after the order goes out.</summary>
+        static void DrawBox(ShapeBatch sb, Layout layout, Vector2 a, Vector2 b) {
+            Vector2 xy = Vector2.Min(a, b);
+            Vector2 size = Vector2.Max(a, b) - xy;
+
+            sb.FillRectangle(xy, size, TWColor.Sky400 * 0.1f);
+            sb.BorderRectangle(xy, size, TWColor.Sky300 * 0.8f, 1.5f * layout.Unit);
         }
 
         static void DrawTopStrip(ShapeBatch sb, ShapeFont font, World world, Layout layout, HudState state) {

@@ -122,6 +122,9 @@ namespace GameProject {
                 HandleInput(layout);
             } else {
                 _slow = false;
+                // A panel opening mid-drag is the moment the board stops hearing the mouse, so the
+                // drag resolves here rather than waiting for a release that will never arrive.
+                if (lobbyOpen || offerOpen) InterruptDrag();
             }
 
             float scale = _paused || lobbyOpen || _world.IsOver ? 0f : (_slow ? SlowScale : 1f);
@@ -147,9 +150,11 @@ namespace GameProject {
             _view.Draw(_sb, _assets.Font, _world, layout);
             Tower? carried = _mode is Drag.Carrying or Drag.Held ? _selection.Primary : null;
             Hex cursor = layout.Pick(Mouse);
+            bool boxing = _mode == Drag.Boxing && _dragMoved;
             Hud.Draw(_sb, _assets.Font, _world, layout,
                 new HudState(_focus, _paused, _slow, Hovered(layout), carried,
-                    cursor, carried != null && _world.CanPlace(cursor, carried)));
+                    cursor, carried != null && _world.CanPlace(cursor, carried),
+                    _selection.Towers, boxing ? _pressAt : null, boxing ? Mouse : null));
             _sendBar.Draw(_sb, _assets.Font, _world, layout, GraphicsDevice.Viewport.Width);
             _upgrades.Draw(_sb, _assets.Font, _world, layout);
             Leaderboard.Draw(_sb, _assets.Font, _world, layout, Scores, _lastRun,
@@ -267,15 +272,14 @@ namespace GameProject {
         /// rather than one at a time.
         /// </summary>
         void SettleCarried() {
-            // A wave clearing mid-drag opens the upgrade panel, which gates this whole method, so
-            // the mouse release lands on a frame that never reads it. Carrying then waits forever
-            // for a release that already happened. Both states below need the button down, so if
-            // it is up the release went missing and the drag resolves without it.
-            if (!MouseCondition.Held(MouseButton.LeftButton)) {
-                // Keeping it in hand preserves the move that was underway, and the next click puts
-                // it down, which is the click-then-click path the game already has.
-                if (_mode == Drag.Carrying) _mode = Drag.Held;
-                else if (_mode == Drag.Boxing) _mode = Drag.None;
+            // A release can go missing without a panel to blame: the window losing focus eats one,
+            // and so does the cursor sitting on the send bar as the button comes up. Both drag
+            // states below need the button down, so a button that is up with no release to show
+            // for it means the drag already ended somewhere this never saw. Asking for the release
+            // matters: on the frame it does arrive the button is already up, and treating that as
+            // a missing release would settle the drag just before the code that resolves it runs.
+            if (!MouseCondition.Held(MouseButton.LeftButton) && !MouseCondition.Released(MouseButton.LeftButton)) {
+                InterruptDrag();
             }
 
             bool holding = _mode is Drag.Carrying or Drag.Held;
@@ -289,6 +293,18 @@ namespace GameProject {
 
             if (holding) return;
             foreach (Tower t in _world.Towers) t.Release();
+        }
+
+        /// <summary>
+        /// Ends a drag whose release the board never got to read. The upgrade offer opens the
+        /// moment a wave clears, which lands mid-drag often enough, and it gates board input, so
+        /// carrying used to wait forever for a release that had already happened.
+        /// </summary>
+        void InterruptDrag() {
+            // Keeping it in hand preserves the move that was underway, and the next click puts it
+            // down, which is the click-then-click path the game already has.
+            if (_mode == Drag.Carrying) _mode = Drag.Held;
+            else if (_mode == Drag.Boxing) _mode = Drag.None;
         }
 
         void OnPress(Layout layout, Hex hex, bool onBoard, bool shift) {
