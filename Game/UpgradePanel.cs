@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using Apos.Input;
 using Apos.Shapes;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Input;
 
 namespace GameProject {
     /// <summary>
@@ -21,18 +23,32 @@ namespace GameProject {
             _hover = -1;
             if (!IsOpen(world)) return null;
 
+            int keyed = Keyed(world);
+            if (keyed >= 0) return Take(world, keyed);
+
             for (int i = 0; i < world.Offer.Count; i++) {
                 if (!Card(world, layout, i).Contains(mouse)) continue;
                 _hover = i;
-                if (clicked && world.Charge >= world.Offer[i].Cost) {
-                    UpgradeId id = world.Offer[i].Id;
-                    return world.Buy(id) ? id : null;
-                }
-                return null;
+                return clicked ? Take(world, i) : null;
             }
 
             if (clicked && Skip(world, layout).Contains(mouse)) world.SkipOffer();
             return null;
+        }
+
+        /// <summary>The card a number key asks for this frame, or -1. The board ignores the same
+        /// keys while the offer is up, so nothing else is listening for them.</summary>
+        static int Keyed(World world) {
+            for (int i = 0; i < world.Offer.Count && i < 9; i++) {
+                if (KeyboardCondition.Pressed(Keys.D1 + i) || KeyboardCondition.Pressed(Keys.NumPad1 + i)) return i;
+            }
+            return -1;
+        }
+
+        static UpgradeId? Take(World world, int i) {
+            if (world.Charge < world.Offer[i].Cost) return null;
+            UpgradeId id = world.Offer[i].Id;
+            return world.Buy(id) ? id : null;
         }
 
         public void Draw(ShapeBatch sb, ShapeFont font, World world, Layout layout) {
@@ -82,6 +98,12 @@ namespace GameProject {
 
             Color ink = afford ? TWColor.Gray100 : TWColor.Gray600;
             sb.DrawString(font, u.Name, r.XY + new Vector2(16f, 16f), 21f, ink);
+
+            // The key that takes this card, since a shortcut nobody can see is one nobody uses.
+            string key = $"{i + 1}";
+            Vector2 k = font.MeasureString(key, 15f);
+            sb.DrawString(font, key, r.XY + new Vector2(CardW - 16f - k.X, 19f), 15f,
+                afford ? TWColor.Gray500 : TWColor.Gray700);
 
             Wrap(sb, font, u.Text, r.XY + new Vector2(16f, 50f), CardW - 32f, 15f,
                 afford ? TWColor.Gray400 : TWColor.Gray700);

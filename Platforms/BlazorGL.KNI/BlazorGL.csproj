@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>GameProject</RootNamespace>
-    <AssemblyName>Example</AssemblyName>
+    <AssemblyName>ProjectCore</AssemblyName>
     <DefineConstants>$(DefineConstants);KNI;BLAZORGL</DefineConstants>
     <KniPlatform>BlazorGL</KniPlatform>
   </PropertyGroup>
@@ -14,6 +14,9 @@
   <PropertyGroup>
     <BlazorEnableTimeZoneSupport>false</BlazorEnableTimeZoneSupport>
     <!--<InvariantGlobalization>true</InvariantGlobalization>-->
+    <!-- Nothing reads the `.br` and `.gz` copies now that index.html doesn't, and they were
+         9 MB of the 44 MB pushed to itch. -->
+    <CompressionEnabled>false</CompressionEnabled>
   </PropertyGroup>
 
   <ItemGroup Condition=" '$(TargetFramework)' == 'net8.0' ">

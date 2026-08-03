@@ -8,7 +8,7 @@
     <base href="./" />
     <link href="css/bootstrap/bootstrap.min.css" rel="stylesheet" />
     <link href="css/app.css" rel="stylesheet" />
-    <link href="GameProject.styles.css" rel="stylesheet" />
+    <link href="ProjectCore.styles.css" rel="stylesheet" />
 </head>
 
 <body>
@@ -28,37 +28,9 @@
         <a class="dismiss">x</a>
     </div>
 
-    <script src="_framework/blazor.webassembly.js" autostart="false"></script>
-    <script type="module">
-        import { BrotliDecode } from './js/decode.min.js';
-        window.BrotliDecode = BrotliDecode;
-        // Set this to enable Brotli (.br) decompression on static webServers
-        // that don't support content compression and http://.
-        var enableBrotliDecompression = false;
-        Blazor.start({
-            loadBootResource: function (type, name, defaultUri, integrity)
-            {
-                if (enableBrotliDecompression === true && type !== 'dotnetjs' && location.hostname !== 'localhost')
-                {
-                    return (async function()
-                    {
-                        const response = await fetch(defaultUri + '.br', { cache: 'no-cache' });
-                        if (!response.ok)
-                            throw new Error(response.statusText);
-                        const originalResponseBuffer = await response.arrayBuffer();
-                        const originalResponseArray = new Int8Array(originalResponseBuffer);
-                        const contentType = (type === 'dotnetwasm')
-                                          ? 'application/wasm'
-                                          : 'application/octet-stream';
-                        const decompressedResponseArray = BrotliDecode(originalResponseArray);
-                        return new Response(decompressedResponseArray,
-                                            { headers: { 'content-type': contentType }
-                                   });
-                    })();
-                }
-            }
-        });
-    </script>
+    <!-- No `.br` copies get published, so this loads the plain files. itch.io unpacks `.br`
+         on the way out anyway, which leaves nothing for a decode here to do. -->
+    <script src="_framework/blazor.webassembly.js"></script>
 
     <script src="_content/nkast.Wasm.JSInterop/js/JSObject.8.0.11.js"></script>
     <script src="_content/nkast.Wasm.Dom/js/Window.8.0.11.js"></script>
