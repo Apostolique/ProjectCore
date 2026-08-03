@@ -212,7 +212,7 @@ namespace GameProject {
             bool any = false;
             foreach (Minion m in world.Minions()) {
                 if (!InRange(m, s)) continue;
-                m.AddBurn(Id, s.BurnDps, s.BurnTime);
+                m.AddBurn(Id, At, s.BurnDps, s.BurnTime);
                 any = true;
             }
 

@@ -113,16 +113,18 @@ namespace GameProject {
             return defended && ratio >= GoodRatio ? HitQuality.Good : HitQuality.Normal;
         }
 
-        /// <summary>Refreshes this tower's burn rather than stacking a second one from the same
-        /// tower, so more flamethrowers beats one flamethrower firing more.</summary>
-        public void AddBurn(int towerId, float dps, float duration) {
+        /// <summary>Keyed by the tile the fire came from rather than by the tower, so a
+        /// flamethrower left alone refreshes one stack forever and one walked down the lane adds
+        /// another for every new tile it fires from. Shuffling between two tiles settles at two
+        /// stacks on its own, which is why there is no minimum-distance rule here.</summary>
+        public void AddBurn(int towerId, Hex from, float dps, float duration) {
             for (int i = 0; i < _burns.Count; i++) {
-                if (_burns[i].TowerId == towerId) {
-                    _burns[i] = new Burn(towerId, dps, duration);
+                if (_burns[i].TowerId == towerId && _burns[i].From == from) {
+                    _burns[i] = new Burn(towerId, from, dps, duration);
                     return;
                 }
             }
-            _burns.Add(new Burn(towerId, dps, duration));
+            _burns.Add(new Burn(towerId, from, dps, duration));
         }
 
         public void Update(float dt, EventQueue events) {
@@ -168,8 +170,9 @@ namespace GameProject {
         /// <summary>Fraction of the pool per second, so a shield left alone is back inside two.</summary>
         const float ShieldRegenPerSecond = 0.45f;
 
-        struct Burn(int towerId, float dps, float remaining) {
+        struct Burn(int towerId, Hex from, float dps, float remaining) {
             public readonly int TowerId = towerId;
+            public readonly Hex From = from;
             public readonly float Dps = dps;
             public float Remaining = remaining;
         }

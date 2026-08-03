@@ -593,12 +593,19 @@ namespace GameProject {
             }
 
             if (m.IsBurning) {
+                // One ember per stack on top of the base three, so walking a flamethrower down the
+                // lane reads as a minion getting visibly hotter rather than as a number you have to
+                // know the rule to predict.
+                int embers = Math.Min(3 + m.BurnStacks - 1, 8);
+                float heat = Math.Min(m.BurnStacks - 1, 4) / 4f;
                 float flick = 0.5f + 0.5f * MathF.Sin(_time * 19f + at.X);
-                sb.FillCircleBlurred(at, r * (0.9f + 0.12f * flick), TWColor.Orange500 * (0.35f + 0.2f * flick), 18f * unit);
-                for (int i = 0; i < 3; i++) {
-                    float angle = _time * 6f + i * MathHelper.TwoPi / 3f;
+                sb.FillCircleBlurred(at, r * (0.9f + 0.12f * flick + 0.3f * heat),
+                    TWColor.Orange500 * (0.35f + 0.2f * flick + 0.25f * heat), 18f * unit);
+                for (int i = 0; i < embers; i++) {
+                    float angle = _time * 6f + i * MathHelper.TwoPi / embers;
                     var d = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
-                    sb.FillCircleBlurred(at + d * r * 0.9f, r * 0.3f, TWColor.Amber300 * 0.55f, 10f * unit);
+                    sb.FillCircleBlurred(at + d * r * 0.9f, r * 0.3f,
+                        Color.Lerp(TWColor.Amber300, TWColor.Orange200, heat) * 0.55f, 10f * unit);
                 }
             }
 
