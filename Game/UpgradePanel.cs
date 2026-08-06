@@ -72,7 +72,7 @@ namespace GameProject {
             for (int i = 0; i < world.Offer.Count; i++) DrawCard(sb, font, world, layout, i);
 
             Rect skip = Skip(world, layout);
-            bool overSkip = skip.Contains(_lastMouse);
+            bool overSkip = Lit && skip.Contains(_lastMouse);
             sb.FillRectangle(skip.XY, skip.Size, (overSkip ? TWColor.Gray700 : TWColor.Gray800) * 0.9f, 7f);
             const string skipText = "skip";
             Vector2 s = font.MeasureString(skipText, 17f);
@@ -83,11 +83,15 @@ namespace GameProject {
         /// it arrives.</summary>
         public void Track(Vector2 mouse) => _lastMouse = mouse;
 
+        /// <summary>Whether a hover is worth drawing. A tap leaves the pointer parked on the card
+        /// it took, and touch never moves off, so the highlight would outlive the panel.</summary>
+        static bool Lit => Pointer.Source == PointerSource.Mouse;
+
         void DrawCard(ShapeBatch sb, ShapeFont font, World world, Layout layout, int i) {
             Upgrade u = world.Offer[i];
             Rect r = Card(world, layout, i);
             bool afford = world.Charge >= u.Cost;
-            bool hover = _hover == i;
+            bool hover = Lit && _hover == i;
 
             Color edge = !afford ? TWColor.Gray700 : hover ? TWColor.Amber300 : TWColor.Gray600;
             Color body = hover && afford ? TWColor.Gray800 : TWColor.Gray900;

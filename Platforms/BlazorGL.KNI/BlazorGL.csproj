@@ -38,7 +38,7 @@
     <PackageReference Include="nkast.Kni.Platform.Blazor.GL" Version="4.2.9001" />
     <PackageReference Include="nkast.Xna.Framework.Content.Pipeline.Builder" Version="4.2.9001" />
 
-    <PackageReference Include="Apos.Input.KNI" Version="2.5.0" />
+    <PackageReference Include="Apos.Input.KNI" Version="3.0.0" />
     <PackageReference Include="Apos.Shapes.KNI" Version="0.8.1" />
     <PackageReference Include="Apos.Tweens.KNI" Version="0.2.0" />
   </ItemGroup>

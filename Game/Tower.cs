@@ -29,12 +29,6 @@ namespace GameProject {
         public const float OverchargeTime = 5.0f;
         /// <summary>Cooldown ticks this much faster while overcharged.</summary>
         public const float OverchargeRate = 2.0f;
-        /// <summary>Hexes a tower has to actually cross for the landing to count. Overcharge is
-        /// worth about double fire rate, so with no floor here the strongest play is to jiggle a
-        /// tower on its own doorstep forever, which is the opposite of the repositioning it exists
-        /// to reward. A settle alone cannot fix that: any sub-second cost loses to a five second
-        /// window at double rate.</summary>
-        public const int OverchargeReach = 2;
         /// <summary>Seconds a tower spends settling before it fires again, so a reposition costs
         /// something even when it lands somewhere better.</summary>
         public const float LandSettle = 0.25f;
@@ -108,18 +102,20 @@ namespace GameProject {
         public void Release() => Carried = false;
 
         /// <summary>Landing is what grants Overcharge, whether you placed it there or something
-        /// shoved it there. Only a landing that crossed real ground counts.</summary>
+        /// shoved it there. Any move counts, down to a single hex, so the settle is the only thing
+        /// a reposition ever costs.</summary>
         public void Land(Hex where) {
-            bool travelled = Hex.Distance(At, where) >= OverchargeReach;
+            bool moved = where != At;
             At = where;
             Carried = false;
-            if (travelled) Overcharge = _mods.OverchargeTime;
+            if (moved) Overcharge = _mods.OverchargeTime;
             Stun = MathF.Max(Stun, _mods.LandSettle);
         }
 
-        /// <summary>A shove always counts, however short it was. The board moved the tower rather
-        /// than the player, and a knock that left you worse off than standing still would make the
-        /// lane spawning under you a punishment instead of a rearrangement.</summary>
+        /// <summary>A shove counts even when the only free hex was the one it already stood on. The
+        /// board moved the tower rather than the player, and a knock that left you worse off than
+        /// standing still would make the lane spawning under you a punishment instead of a
+        /// rearrangement.</summary>
         public void Shove(Hex where) {
             Land(where);
             Overcharge = _mods.OverchargeTime;

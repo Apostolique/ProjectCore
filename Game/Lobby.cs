@@ -207,9 +207,13 @@ namespace GameProject {
                 Net.Mode.Searching => "Stop searching",
                 _ => "Disconnect",
             };
-            Button(sb, font, _primary, primaryLabel, _hovered == 0, Net.Status == Net.Mode.Offline, true);
+            // The hit test still runs for touch, since a tap has to land on these. Only the lit
+            // fill is gated: there is no hover to leave, so the last button tapped would sit
+            // highlighted for the rest of the session with nothing on the screen.
+            bool lit = Pointer.Source == PointerSource.Mouse;
+            Button(sb, font, _primary, primaryLabel, lit && _hovered == 0, Net.Status == Net.Mode.Offline, true);
 
-            if (_hasSecondary) Button(sb, font, _secondary, "Find a match", _hovered == 1, false, true);
+            if (_hasSecondary) Button(sb, font, _secondary, "Find a match", lit && _hovered == 1, false, true);
 
             if (_hasCode) {
                 y = _codeBox.XY.Y - 18f - gap;
@@ -230,10 +234,11 @@ namespace GameProject {
                         new Vector2(2f, font.LineHeight * codeSize - 6f), TWColor.Gray400);
                 }
 
-                Button(sb, font, _join, "Join", _hovered == 2, true, CanJoin);
+                Button(sb, font, _join, "Join", lit && _hovered == 2, true, CanJoin);
             }
 
-            Button(sb, font, _close, Net.Status == Net.Mode.Offline ? "Play on your own" : "Close", _hovered == 3, false, true);
+            Button(sb, font, _close, Net.Status == Net.Mode.Offline ? "Play on your own" : "Close",
+                lit && _hovered == 3, false, true);
         }
 
         static string Dots() {

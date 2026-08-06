@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Apos.Input;
 using Apos.Shapes;
 using Microsoft.Xna.Framework;
 
@@ -20,7 +21,10 @@ namespace GameProject {
 
         public static void Draw(ShapeBatch sb, ShapeFont font, World world, Layout layout,
                                 Scores scores, Run? latest, float viewportWidth, float viewportHeight) {
-            if (!world.IsOver) return;
+            if (!world.IsOver) {
+                Forget();
+                return;
+            }
 
             // The whole window dims, not just the board. Unlike the upgrade offer there is nothing
             // still running underneath that is worth keeping legible.
@@ -36,7 +40,7 @@ namespace GameProject {
 
             string title = "The last core is gone";
             string summary = $"wave {world.Wave}    {world.Score} pts    {world.Kills} kills";
-            const string footer = "press R to run it again";
+            const string footer = "run it again";
 
             // Build the cells before measuring anything: the column widths come off the widest
             // cell in each column, so the table has to exist first.
@@ -124,8 +128,37 @@ namespace GameProject {
             }
 
             y += gap;
-            sb.DrawString(font, footer, new Vector2(mid - f.X / 2f, y), rowSize, TWColor.Gray500);
+
+            // A button rather than the line of text that used to say "press R", since a phone has
+            // no R. The bounds are kept for the hit test instead of being worked out again: the
+            // panel is sized off measured text, and computing that twice is how a button ends up
+            // somewhere other than where it was drawn. Nothing can click it before it has been
+            // drawn once, so a frame of lag costs nothing.
+            var buttonSize = new Vector2(f.X + rowSize * 2.6f, f.Y + rowSize * 1.1f);
+            _again = new Rect(new Vector2(mid - buttonSize.X / 2f, y - rowSize * 0.4f), buttonSize);
+
+            bool lit = Pointer.Source == PointerSource.Mouse && _again.Contains(Pointer.Position);
+            sb.FillRectangle(_again.XY, _again.Size, (lit ? TWColor.Gray700 : TWColor.Gray800) * 0.95f, 8f * unit);
+            sb.BorderRectangle(_again.XY, _again.Size, TWColor.Gray600, 1.5f * unit, 8f * unit);
+            sb.DrawString(font, footer, new Vector2(mid - f.X / 2f, y), rowSize, TWColor.Gray200);
         }
+
+        /// <summary>Whether a click at this point lands on the button. Reads what the last Draw
+        /// worked out, and answers false until the panel has been up for a frame.</summary>
+        public static bool AgainHit(Vector2 p) => _again.Size != Vector2.Zero && _again.Contains(p);
+
+        /// <summary>Cleared when the panel goes away, so a click on a fresh board can't land on a
+        /// button that is no longer on the screen.</summary>
+        public static void Forget() => _again = default;
+
+        public readonly struct Rect(Vector2 xy, Vector2 size) {
+            public readonly Vector2 XY = xy;
+            public readonly Vector2 Size = size;
+            public bool Contains(Vector2 p) =>
+                p.X >= XY.X && p.X <= XY.X + Size.X && p.Y >= XY.Y && p.Y <= XY.Y + Size.Y;
+        }
+
+        static Rect _again;
 
         static void Cell(ShapeBatch sb, ShapeFont font, string text, float left, float offset,
                          float width, float y, int column, float size, Color color) {

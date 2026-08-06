@@ -57,8 +57,25 @@ namespace GameProject {
         /// dragging the HUD with it.</summary>
         public Layout Shifted(Vector2 offset) => new Layout(Origin + offset, Size, Cols, Rows);
 
+        /// <summary>
+        /// The same board seen through a camera. <see cref="CenterOf"/> is affine in
+        /// <see cref="Size"/> over <see cref="Origin"/>, so scaling both is the whole transform,
+        /// and <see cref="Pick"/> inverts it for free rather than needing a matrix of its own.
+        /// </summary>
+        /// <param name="zoom">1 is the fitted board.</param>
+        /// <param name="pan">Where the scaled board sits, in screen units.</param>
+        public Layout Zoomed(float zoom, Vector2 pan) =>
+            new Layout(Origin * zoom + pan, Size * zoom, Cols, Rows);
+
         public float BoardWidth => Sqrt3 * Size * (Cols + 0.5f);
         public float BoardHeight => Size * (1.5f * Rows + 0.5f);
+
+        /// <summary>
+        /// Empty room beside the board, which is the same on both sides because the board is
+        /// centered. A window shorter than the board's aspect wants leaves a lot of it, which is
+        /// every phone in landscape, and furniture put there is furniture not covering the board.
+        /// </summary>
+        public float SideRoom => Origin.X;
         public Vector2 Center => Origin + new Vector2(BoardWidth, BoardHeight) / 2f;
 
         public Vector2 CenterOf(Hex h) => CenterOf(h.Axial);

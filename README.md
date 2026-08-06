@@ -11,9 +11,9 @@ at the bottom.
 
 ## How it plays
 
-**Movement is the resource.** A tower stops firing the moment you pick it up, and a tower
-that lands having crossed real ground gets Overcharge: a few seconds at double fire rate.
-Standing still is the weak state.
+**Movement is the resource.** A tower stops firing the moment you pick it up, and any tower
+that lands on a hex it was not already on gets Overcharge: a few seconds at double fire
+rate. Standing still is the weak state.
 
 **Change gets telegraphed.** A new lane draws in as a dashed ghost for three seconds before
 it goes live. Anything still standing on it when it does gets shoved to the nearest free

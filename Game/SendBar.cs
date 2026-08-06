@@ -1,4 +1,5 @@
 using System;
+using Apos.Input;
 using Apos.Shapes;
 using Microsoft.Xna.Framework;
 
@@ -29,34 +30,36 @@ namespace GameProject {
         public bool Consumed => _hover != null;
 
         /// <summary>Returns what to send this frame, if anything.</summary>
-        public SendKind? Update(World world, Layout layout, float viewportWidth, Vector2 mouse, bool clicked) {
+        public SendKind? Update(World world, Layout layout, Vector2 view, Vector2 mouse, bool clicked) {
             _hover = null;
             _mouse = mouse;
             if (!Net.HasPeer || world.IsOver) return null;
 
             for (int i = 0; i < Order.Length; i++) {
-                if (!Button(layout, viewportWidth, i).Contains(mouse)) continue;
+                if (!Button(layout, view, i).Contains(mouse)) continue;
                 _hover = Order[i];
                 return clicked && world.CanSend(Order[i]) ? Order[i] : null;
             }
             return null;
         }
 
-        public void Draw(ShapeBatch sb, ShapeFont font, World world, Layout layout, float viewportWidth) {
+        public void Draw(ShapeBatch sb, ShapeFont font, World world, Layout layout, Vector2 view) {
             if (!Net.HasPeer) return;
 
-            DrawOpponent(sb, font, layout);
+            DrawOpponent(sb, font, layout, view);
 
-            float y = Row(layout);
+            float y = RowFor(layout, view);
             const string title = "send";
-            sb.DrawString(font, title, new Vector2(Left(layout, viewportWidth) - font.MeasureString(title, 16f).X - 12f, y + 9f),
+            sb.DrawString(font, title, new Vector2(Left(view) - font.MeasureString(title, 16f).X - 12f, y + 9f),
                 16f, TWColor.Gray500);
 
             for (int i = 0; i < Order.Length; i++) {
                 SendKind kind = Order[i];
-                UpgradePanel.Rect r = Button(layout, viewportWidth, i);
+                UpgradePanel.Rect r = Button(layout, view, i);
                 bool afford = world.CanSend(kind);
-                bool hover = _hover == kind && afford;
+                // Mouse only, since touch leaves the pointer on the last button tapped and it
+                // would stay lit from there on.
+                bool hover = _hover == kind && afford && Pointer.Source == PointerSource.Mouse;
 
                 sb.FillRectangle(r.XY, r.Size, (hover ? TWColor.Rose700 : TWColor.Gray800) * 0.92f, 6f);
                 sb.BorderRectangle(r.XY, r.Size, afford ? TWColor.Rose400 : TWColor.Gray700, 1.5f, 6f);
@@ -73,8 +76,8 @@ namespace GameProject {
 
         /// <summary>Their board as three numbers off the state line. Enough to know whether to
         /// spend on them or on yourself.</summary>
-        static void DrawOpponent(ShapeBatch sb, ShapeFont font, Layout layout) {
-            var at = new Vector2(20f, Row(layout) + 4f);
+        static void DrawOpponent(ShapeBatch sb, ShapeFont font, Layout layout, Vector2 view) {
+            var at = new Vector2(20f, RowFor(layout, view) + 4f);
             string text = Net.OpponentIsOver
                 ? "opponent is out"
                 : $"opponent   wave {Net.OpponentWave}   {Net.OpponentScore} pts";
@@ -89,14 +92,23 @@ namespace GameProject {
             }
         }
 
-        static float Row(Layout layout) => layout.Origin.Y + layout.BoardHeight + 6f;
+        /// <summary>
+        /// Under the board, unless there is no room under the board. A window short enough that
+        /// the board reaches the bottom edge used to put this row past it entirely, which is every
+        /// phone in landscape and a 16:9 frame on a desktop, so it stops at the edge instead.
+        /// </summary>
+        public static float RowFor(Layout layout, Vector2 view) =>
+            MathF.Min(layout.Origin.Y + layout.BoardHeight + 6f, view.Y - ButtonH - 6f);
 
-        static float Left(Layout layout, float viewportWidth) =>
-            viewportWidth - 20f - Order.Length * ButtonW - (Order.Length - 1) * Gap;
+        /// <summary>The row's height, for whatever has to sit clear of it.</summary>
+        public static float Height => ButtonH;
 
-        static UpgradePanel.Rect Button(Layout layout, float viewportWidth, int i) =>
+        static float Left(Vector2 view) =>
+            view.X - 20f - Order.Length * ButtonW - (Order.Length - 1) * Gap;
+
+        static UpgradePanel.Rect Button(Layout layout, Vector2 view, int i) =>
             new UpgradePanel.Rect(
-                new Vector2(Left(layout, viewportWidth) + i * (ButtonW + Gap), Row(layout)),
+                new Vector2(Left(view) + i * (ButtonW + Gap), RowFor(layout, view)),
                 new Vector2(ButtonW, ButtonH));
 
         SendKind? _hover;

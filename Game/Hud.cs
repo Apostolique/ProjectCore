@@ -23,6 +23,11 @@ namespace GameProject {
 
     /// <summary>The overlay: what wave it is, how the cores are doing, and what the tower under
     /// the cursor answers. Drawn without the screen shake so the numbers stay readable.</summary>
+    /// <remarks>
+    /// Half of this belongs to the board and half to the window, which is why it takes two
+    /// layouts. Ranges and placements are hexes and ride the camera; the strip, the cores and the
+    /// tower panel are furniture and stay where they are however far the board is zoomed in.
+    /// </remarks>
     public static class Hud {
         /// <summary>Kinds in the order the strip lists them, weakest first, which is also the
         /// order the waves teach them in.</summary>
@@ -30,29 +35,30 @@ namespace GameProject {
             MinionKind.Swarm, MinionKind.Armored, MinionKind.Shielded, MinionKind.Boss,
         ];
 
-        public static void Draw(ShapeBatch sb, ShapeFont font, World world, Layout layout, HudState state) {
+        public static void Draw(ShapeBatch sb, ShapeFont font, World world, Layout board, Layout screen,
+                                HudState state) {
             Tower? focus = state.Carried ?? state.Hovered;
             // A carried tower previews from the cursor, since that is where it is about to be.
             if (focus != null) {
                 Hex origin = state.Carried != null && state.Cursor != null ? state.Cursor.Value : focus.At;
-                DrawRange(sb, layout, focus, world, origin);
+                DrawRange(sb, board, focus, world, origin);
                 if (state.Carried != null && state.Cursor != null) {
-                    DrawPlacement(sb, layout, state.Cursor.Value, state.CursorValid);
+                    DrawPlacement(sb, board, state.Cursor.Value, state.CursorValid);
                 }
             }
 
             // After the range, which tints the hexes it covers and would otherwise wash the rings
             // out on the towers the range belongs to.
-            if (state.Selected != null) DrawSelected(sb, layout, state.Selected);
+            if (state.Selected != null) DrawSelected(sb, board, state.Selected);
 
-            DrawTopStrip(sb, font, world, layout, state);
-            DrawCores(sb, world, layout);
-            DrawIncoming(sb, font, world, layout);
-            if (focus != null) DrawTowerInfo(sb, font, layout, focus);
+            DrawTopStrip(sb, font, world, screen, state);
+            DrawCores(sb, world, screen);
+            DrawIncoming(sb, font, world, screen);
+            if (focus != null) DrawTowerInfo(sb, font, screen, focus);
             if (state.BoxFrom != null && state.BoxTo != null) {
-                DrawBox(sb, layout, state.BoxFrom.Value, state.BoxTo.Value);
+                DrawBox(sb, board, state.BoxFrom.Value, state.BoxTo.Value);
             }
-            if (state.Paused) DrawBanner(sb, font, layout, "Paused", "space to resume");
+            if (state.Paused) DrawBanner(sb, font, screen, "Paused", "space to resume");
             // The end of a run belongs to Leaderboard, which reports it and places it among the
             // runs before it.
         }
@@ -126,6 +132,14 @@ namespace GameProject {
         static void DrawTopStrip(ShapeBatch sb, ShapeFont font, World world, Layout layout, HudState state) {
             float size = 21f;
 
+            // A floor under the strip. Zooming in lets the board be panned up past the top of its
+            // band, and everything is one batch with nothing clipping it, so without this a lane
+            // or a core slides up over the numbers. The board is centered horizontally, so twice
+            // the origin plus the width is the window.
+            float width = layout.Origin.X * 2f + layout.BoardWidth;
+            sb.FillRectangle(Vector2.Zero, new Vector2(width, Layout.HudHeight), WorldView.Background);
+            sb.FillRectangle(new Vector2(0f, Layout.HudHeight - 1f), new Vector2(width, 1f), TWColor.Gray800);
+
             // An offer freezes the world, so a countdown would sit there not counting and read as
             // a bug. Say what it is actually waiting for instead.
             string left = world.Offer.Count > 0
@@ -143,7 +157,10 @@ namespace GameProject {
             string charge = $"{(int)world.Charge} charge";
             Vector2 m = font.MeasureString(right, 17f);
             Vector2 cm = font.MeasureString(charge, 17f);
-            float rx = layout.Origin.X + layout.BoardWidth - m.X - cm.X;
+            // Against the window's right edge rather than the board's, to match the wave label on
+            // the left. On a narrow window the board is a strip down the middle, so an edge that
+            // followed it would walk this block into the cores sitting in the center.
+            float rx = layout.Origin.X * 2f + layout.BoardWidth - 20f - m.X - cm.X;
 
             sb.DrawString(font, right, new Vector2(rx, 10f), 17f, TWColor.Gray400);
             sb.DrawString(font, charge, new Vector2(rx + m.X, 10f), 17f,
@@ -215,8 +232,9 @@ namespace GameProject {
         }
 
         /// <summary>
-        /// The tower under the cursor, as a panel over the board. Anchored to the board rather
-        /// than the window's bottom edge, which on a short window is off screen.
+        /// The tower under the cursor. A wide panel along the board's bottom edge when the window
+        /// has no room beside the board, and a narrow column in the empty band on the left when it
+        /// does, which is what keeps it off the hexes on a phone.
         /// </summary>
         static void DrawTowerInfo(ShapeBatch sb, ShapeFont font, Layout layout, Tower tower) {
             TowerStats s = tower.Current;
@@ -226,38 +244,93 @@ namespace GameProject {
                 _ => ("Flamethrower", "burn, straight through a shield"),
             };
             string range = s.MinRange > 0 ? $"range {s.MinRange}-{s.MaxRange}" : $"range {s.MaxRange}";
-            string numbers = s.BurnDps > 0f
-                ? $"{range}    {s.BurnDps:0} dps for {s.BurnTime:0.#}s    every {s.Cooldown:0.##}s"
-                : $"{range}    {s.Damage:0} damage    every {s.Cooldown:0.##}s";
 
-            float size = 17f;
             float unit = layout.Unit;
             (_, _, Color glow) = WorldView.Palette(tower.Kind);
-
-            Vector2 a = font.MeasureString(title, size * 1.25f);
-            Vector2 b = font.MeasureString(numbers, size);
-            Vector2 c = font.MeasureString(counters, size);
-
             var padding = new Vector2(16f, 12f);
-            var panel = new Vector2(MathF.Max(a.X, MathF.Max(b.X, c.X)), a.Y + b.Y + c.Y + size * 0.5f) + padding * 2f;
-            var xy = new Vector2(layout.Origin.X + 8f, layout.Origin.Y + layout.BoardHeight - panel.Y - 8f);
+            bool column = layout.SideRoom >= MinColumn;
+
+            // Three numbers on one line need a line to put them on. In the column they become one
+            // per line, which is also easier to read than a row of them separated by spaces.
+            string[] body = column
+                ? (s.BurnDps > 0f
+                    ? [range, $"{s.BurnDps:0} dps for {s.BurnTime:0.#}s", $"every {s.Cooldown:0.##}s"]
+                    : [range, $"{s.Damage:0} damage", $"every {s.Cooldown:0.##}s"])
+                : [s.BurnDps > 0f
+                    ? $"{range}    {s.BurnDps:0} dps for {s.BurnTime:0.#}s    every {s.Cooldown:0.##}s"
+                    : $"{range}    {s.Damage:0} damage    every {s.Cooldown:0.##}s"];
+
+            float size = column ? 14f : 17f;
+            float titleSize = size * 1.25f;
+            float inner = column ? layout.SideRoom - 24f - padding.X * 2f : 0f;
+
+            List<string> lines = [];
+            foreach (string line in body) lines.Add(line);
+            if (column) lines.AddRange(Wrapped(font, counters, inner, size));
+            else lines.Add(counters);
+
+            Vector2 t = font.MeasureString(title, titleSize);
+            // The column is as wide as the band allows and the panel is as wide as its longest
+            // line, so only one of the two has anything to measure.
+            float width = column ? inner : t.X;
+            float height = t.Y + size * 0.25f;
+            foreach (string line in lines) {
+                Vector2 m = font.MeasureString(line, size);
+                if (!column) width = MathF.Max(width, m.X);
+                height += m.Y + size * 0.18f;
+            }
+
+            var panel = new Vector2(width, height) + padding * 2f;
+            // The column sits under the hud in the band beside the board. The wide panel keeps its
+            // old spot against the window's left edge, level with the board's bottom.
+            var xy = column
+                ? new Vector2(12f, Layout.HudHeight + 14f)
+                : new Vector2(20f, layout.Origin.Y + layout.BoardHeight - panel.Y - 8f);
 
             sb.FillRectangle(xy, panel, TWColor.Gray900 * 0.92f, 12f * unit);
             sb.BorderRectangle(xy, panel, glow * 0.55f, 2f * unit, 12f * unit);
 
             Vector2 at = xy + padding;
-            sb.DrawString(font, title, at, size * 1.25f, glow);
-            at.Y += a.Y + size * 0.25f;
-            sb.DrawString(font, numbers, at, size, TWColor.Gray200);
-            at.Y += b.Y + size * 0.25f;
-            sb.DrawString(font, counters, at, size, TWColor.Gray400);
+            sb.DrawString(font, title, at, titleSize, glow);
+            at.Y += t.Y + size * 0.25f;
+
+            for (int i = 0; i < lines.Count; i++) {
+                Vector2 m = font.MeasureString(lines[i], size);
+                sb.DrawString(font, lines[i], at, size, i < body.Length ? TWColor.Gray200 : TWColor.Gray400);
+                at.Y += m.Y + size * 0.18f;
+            }
 
             if (tower.IsOvercharged) {
                 string over = $"overcharged  {tower.Overcharge:0.0}s";
                 Vector2 o = font.MeasureString(over, size);
-                sb.DrawString(font, over, new Vector2(xy.X + panel.X - o.X - padding.X, xy.Y + padding.Y),
+                sb.DrawString(font, over,
+                    column
+                        ? new Vector2(xy.X + padding.X, xy.Y + panel.Y + 4f)
+                        : new Vector2(xy.X + panel.X - o.X - padding.X, xy.Y + padding.Y),
                     size, TWColor.Amber200);
             }
+        }
+
+        /// <summary>Room beside the board before a column is worth drawing. Below this the band is
+        /// narrower than the words are long and the wrapping turns into one word a line.</summary>
+        const float MinColumn = 150f;
+
+        /// <summary>ShapeFont draws a line at a time, so wrapping is the caller's job.</summary>
+        static List<string> Wrapped(ShapeFont font, string text, float width, float size) {
+            List<string> lines = [];
+            string line = "";
+
+            foreach (string w in text.Split(' ')) {
+                string next = line.Length == 0 ? w : line + " " + w;
+                if (font.MeasureString(next, size).X > width && line.Length > 0) {
+                    lines.Add(line);
+                    line = w;
+                } else {
+                    line = next;
+                }
+            }
+            if (line.Length > 0) lines.Add(line);
+            return lines;
         }
 
         static void DrawBanner(ShapeBatch sb, ShapeFont font, Layout layout, string text, string hint) {
