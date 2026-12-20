@@ -66,7 +66,12 @@ find "$CONTENTS/MacOS" -mindepth 2 -type f -exec sh -c '
     set -e
     for f do
         case $(file -b "$f") in
-            *Mach-O*) codesign --force --sign - "$f" ;;
+            # Replacing a signature in place checks its old timestamp, and some runtime
+            # dylibs carry one codesign rejects. Removing it first skips that check.
+            *Mach-O*)
+                codesign --remove-signature "$f"
+                codesign --sign - "$f"
+                ;;
         esac
     done
 ' sh {} +
