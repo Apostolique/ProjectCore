@@ -756,16 +756,16 @@ namespace GameProject {
             foreach (Tower t in world.Towers) {
                 if (!_towers.TryGetValue(t.Id, out TowerAnim anim)) {
                     _towers[t.Id] = new TowerAnim {
-                        Carried = t.Carried, At = t.At, Pop = new WaitTween<float>(0.4f, 0).To(1f, 560, Easing.ElasticOut),
+                        Carried = t.Carried, At = t.At, Pop = new WaitTween<float>(0.4f, 0).To(1f, 560, Easing.ElasticOut).Play(),
                     };
                     continue;
                 }
 
                 if (t.Carried && !anim.Carried) {
                     // Picked up: the socket it left shrinks away rather than blinking out.
-                    anim.Pop = new FloatTween(anim.Pop.Value, 0.72f, 130, Easing.CubeOut);
+                    anim.Pop = new FloatTween(anim.Pop.Value, 0.72f, 130, Easing.CubeOut).Play();
                 } else if (!t.Carried && (anim.Carried || t.At != anim.At)) {
-                    anim.Pop = new FloatTween(0.55f, 1f, 560, Easing.ElasticOut);
+                    anim.Pop = new FloatTween(0.55f, 1f, 560, Easing.ElasticOut).Play();
                 }
 
                 anim.Carried = t.Carried;
@@ -901,7 +901,7 @@ namespace GameProject {
         struct TowerAnim {
             public bool Carried;
             public Hex At;
-            public ITween<float> Pop;
+            public TweenPlayer<float> Pop;
         }
 
         struct LaneAnim {

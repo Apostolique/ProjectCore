@@ -150,7 +150,7 @@ namespace GameProject {
             var now = (cores, wave, score);
             if (_sentState == now) return;
 
-            long ms = TweenHelper.TotalMS;
+            long ms = (long)TweenHelper.TotalMS;
             if (_sentState != null && ms - _lastStateMS < StateIntervalMS) return;
 
             _sentState = now;

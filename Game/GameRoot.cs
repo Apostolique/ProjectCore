@@ -25,11 +25,7 @@ namespace GameProject {
 
         public GameRoot() {
             _graphics = new GraphicsDeviceManager(this) {
-#if KNI
-                GraphicsProfile = GraphicsProfile.FL10_0
-#else
                 GraphicsProfile = GraphicsProfile.HiDef
-#endif
             };
             Content.RootDirectory = "Content";
             IsMouseVisible = true;
@@ -54,12 +50,6 @@ namespace GameProject {
         /// rather than being magnified.
         public static float UiScale = 1f;
 
-        /// <summary>Back buffer the browser host wants, in device pixels. Null everywhere else.</summary>
-        /// KNI resizes the canvas back to the CSS size whenever the window changes, so the back
-        /// buffer has to be put back alongside it or the two disagree and the game draws into a
-        /// corner of its own canvas.
-        public static Point? BackBuffer;
-
         protected override void Initialize() {
             Capture.ReadSchedule();
             _unattended = Capture.Scheduled;
@@ -81,6 +71,9 @@ namespace GameProject {
 
         protected override void LoadContent() {
             InputHelper.Setup(this);
+#if BROWSER
+            InputHelper.Setup(new BrowserInput(this));
+#endif
             _sb = new ShapeBatch(GraphicsDevice);
             _assets = new AssetManager(Content) {
                 MusicVolume = Settings.MusicVolume,
@@ -90,15 +83,12 @@ namespace GameProject {
         }
 
         protected override void Update(GameTime gameTime) {
+#if BROWSER
+            // A rotation or a browser zoom moves it, so it's read every frame.
+            UiScale = Math.Clamp((float)BrowserHost.UiScale(), 1f, 8f);
+#endif
             InputHelper.UpdateSetup(gameTime);
             TweenHelper.UpdateSetup(gameTime);
-
-            if (BackBuffer is Point target && target.X > 0 && target.Y > 0 &&
-                (_graphics.PreferredBackBufferWidth != target.X || _graphics.PreferredBackBufferHeight != target.Y)) {
-                _graphics.PreferredBackBufferWidth = target.X;
-                _graphics.PreferredBackBufferHeight = target.Y;
-                _graphics.ApplyChanges();
-            }
 
             float dt = (float)gameTime.ElapsedGameTime.TotalSeconds;
             // Two layouts from here down. The screen one is where the window's furniture lives and
@@ -197,7 +187,10 @@ namespace GameProject {
             bool boardHears = gestureDown || (!_sendBar.Consumed && !_controls.Consumed);
 
             if (!lobbyOpen && !offerOpen && !_camera.Gesturing && boardHears) {
+#if !BROWSER
+                // A browser tab has nothing to quit to, and exiting there stops the game for good.
                 if (KeyboardCondition.Pressed(Keys.Escape) && _mode == Drag.None && !_selection.Any) Exit();
+#endif
                 if (KeyboardCondition.Pressed(Keys.R)) Restart();
                 if (KeyboardCondition.Pressed(Keys.Space)) _paused = !_paused;
 
@@ -283,9 +276,8 @@ namespace GameProject {
             }
         }
 
-        /// No division here. The canvas is denser than its own css size, and KNI reports both the
-        /// mouse and touch against that css size, so a pointer already arrives in the units the
-        /// layout works in.
+        /// No division here. In the browser, <see cref="BrowserInput"/> already hands the pointer
+        /// over in CSS pixels, the units the layout works in.
         static Vector2 Mouse => Pointer.Position;
 
         static float Slop => Pointer.Source == PointerSource.Touch ? TouchSlop : DragSlop;

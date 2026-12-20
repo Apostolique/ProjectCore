@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <AssemblyName>ProjectCore</AssemblyName>
+    <RootNamespace>GameProject</RootNamespace>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmBuildNative>true</WasmBuildNative>
+    <MonoGamePlatform>WebGL2</MonoGamePlatform>
+    <DefineConstants>$(DefineConstants);BROWSER</DefineConstants>
+    <NoWarn>IDE0090</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- The game only prints numbers and English text, so the three icu*.dat files can go. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Nothing reads the `.br` and `.gz` copies, and they would double the size of the push
+         to itch. -->
+    <CompressionEnabled>false</CompressionEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MonoGame.Content.Builder.Task" Version="3.8.7-preview.1" />
+    <PackageReference Include="MonoGame.Framework.Native" Version="3.8.7-preview.1" />
+    <PackageReference Include="MonoGame.Runtime.Browser.WebGL2" Version="3.8.7-preview.1" />
+    <PackageReference Include="Apos.Input" Version="3.2.2" />
+    <PackageReference Include="Apos.Shapes" Version="0.11.1" />
+    <PackageReference Include="Apos.Tweens" Version="0.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../../Game/**/*.cs">
+      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Compile>
+  </ItemGroup>
+
+  <!-- The content task copies what it builds under `wwwroot/Content`, which is where the
+       browser host serves it from. -->
+  <ItemGroup>
+    <MonoGameContentReference Include="../../Content/**/*.mgcb">
+      <Link>Content/%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </MonoGameContentReference>
+  </ItemGroup>
+
+</Project>

@@ -89,7 +89,7 @@ whatever is compiled into `Game/Settings.cs`, since it has nowhere to keep a fil
 | --- | --- | --- |
 | `DesktopGL` | MonoGame | Windows, macOS, Linux. This is the one the release workflow ships. |
 | `WindowsDX` | MonoGame | Windows only. |
-| `BlazorGL.KNI` | KNI | Runs in the browser, and it's what goes to itch.io as an HTML5 build. |
+| `WebGL2` | MonoGame | Runs in the browser, and it's what goes to itch.io as an HTML5 build. |
 
 Drawing is one `ShapeBatch` from [Apos.Shapes](https://github.com/Apostolique/Apos.Shapes),
 with no `SpriteBatch` and no render target. Text is drawn from the font's own outlines in
@@ -107,10 +107,19 @@ dotnet run --project Platforms/DesktopGL
 dotnet run --project Platforms/WindowsDX
 ```
 
-The browser build serves itself:
+The browser build runs on MonoGame's WebGL2 platform, which is still in preview. It needs the .NET 10 SDK and the WebAssembly build tools:
 
 ```
-dotnet run --project Platforms/BlazorGL.KNI
+dotnet workload install wasm-tools
+```
+
+It builds its content with the preview MGCB, pinned in `Platforms/WebGL2/dotnet-tools.json`, since the stable one doesn't know the `WebGL2` platform. The desktop builds keep using the stable one from the root manifest. The content is built uncompressed, because the preview runtime can't read compressed XNB files.
+
+You can test it by publishing it and serving `artifacts/web/wwwroot` with any static file server:
+
+```
+dotnet publish Platforms/WebGL2 -c Release --output artifacts/web
+python -m http.server --directory artifacts/web/wwwroot
 ```
 
 Setting `PROJECTCORE_SHOTS` to a comma separated list of seconds writes a png at each of
@@ -145,7 +154,7 @@ The web build lands in `artifacts/web/wwwroot`, with the `index.html` at its roo
 folder is what goes to itch.io:
 
 ```
-dotnet publish Platforms/BlazorGL.KNI -c Release --output artifacts/web
+dotnet publish Platforms/WebGL2 -c Release --output artifacts/web
 ```
 
 Pushing a `v*` tag builds all four and sends them to itch.io on the `windows`, `osx`,

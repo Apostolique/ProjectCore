@@ -12,10 +12,10 @@ env:
   ITCH_USER_NAME: apos
   ITCH_GAME_NAME: projectcore
   DESKTOP_PATH: Platforms/DesktopGL
-  WEB_PATH: Platforms/BlazorGL.KNI
+  WEB_PATH: Platforms/WebGL2
 
 jobs:
-  windows-linux:
+  windows-linux-web:
 
     runs-on: ubuntu-24.04
 
@@ -25,6 +25,11 @@ jobs:
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: '10.0.x'
+    # The web build compiles MonoGame's native runtime into its WebAssembly module. The
+    # runner image can carry a newer SDK than the project targets, and the workload's name
+    # depends on that pairing, so the project says what it needs.
+    - name: Install WebAssembly build tools
+      run: dotnet workload restore ${{ env.WEB_PATH }}/WebGL2.csproj
     - name: Get version from tag
       run: |
         if [ "${{ github.event_name }}" = "push" ]; then
@@ -36,6 +41,8 @@ jobs:
       run: dotnet publish ${{ env.DESKTOP_PATH }} -r win-x64 -c Release --output artifacts/windows --self-contained -p:Version=${{ env.TAGVERSION }}
     - name: Build Linux
       run: dotnet publish ${{ env.DESKTOP_PATH }} -r linux-x64 -c Release --output artifacts/linux --self-contained -p:Version=${{ env.TAGVERSION }}
+    - name: Build Web
+      run: dotnet publish ${{ env.WEB_PATH }} -c Release --output artifacts/web -p:Version=${{ env.TAGVERSION }}
     - name: Publish Windows build to itch.io
       if: github.event_name == 'push'
       uses: yeslayla/butler-publish-itchio-action@master
@@ -56,64 +63,18 @@ jobs:
         ITCH_USER: ${{ env.ITCH_USER_NAME }}
         PACKAGE: artifacts/linux
         VERSION: ${{ env.TAGVERSION }}
-
-  # The KNI content pipeline builds the sounds by running MGCB.exe, and the package
-  # only ships the Windows build of it, so the web content only builds here.
-  web-build:
-
-    runs-on: windows-2025
-
-    steps:
-    - uses: actions/checkout@v4
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v4
-      with:
-        # The KNI web build targets net8.0.
-        dotnet-version: '8.0.x'
-    - name: Get version from tag
-      shell: bash
-      run: |
-        if [ "${{ github.event_name }}" = "push" ]; then
-          echo "TAGVERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
-        else
-          echo "TAGVERSION=0.0.0-dev" >> $GITHUB_ENV
-        fi
-    - name: Build Web
-      run: dotnet publish ${{ env.WEB_PATH }} -c Release --output artifacts/web -p:Version=${{ env.TAGVERSION }}
-    # The site is what gets pushed, so the artifact holds the contents of wwwroot
-    # and nothing above it.
-    - uses: actions/upload-artifact@v4
-      with:
-        name: web
-        path: artifacts/web/wwwroot
-        if-no-files-found: error
-        retention-days: 1
-
-  # butler-publish-itchio-action is a Docker action and GitHub only runs those on
-  # Linux, so the finished site comes back to Ubuntu to be pushed.
-  web-publish:
-
-    runs-on: ubuntu-24.04
-    needs: web-build
-    if: github.event_name == 'push'
-
-    steps:
-    - name: Get version from tag
-      run: echo "TAGVERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
-    - uses: actions/download-artifact@v4
-      with:
-        name: web
-        path: artifacts/web
     # itch.io marks a build playable in the browser when the channel name says
-    # html, and it serves the index.html sitting at the root of the package.
+    # html, and it serves the index.html sitting at the root of the package, so
+    # what goes up is the contents of wwwroot and nothing above it.
     - name: Publish Web build to itch.io
+      if: github.event_name == 'push'
       uses: yeslayla/butler-publish-itchio-action@master
       env:
         BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
         CHANNEL: html5
         ITCH_GAME: ${{ env.ITCH_GAME_NAME }}
         ITCH_USER: ${{ env.ITCH_USER_NAME }}
-        PACKAGE: artifacts/web
+        PACKAGE: artifacts/web/wwwroot
         VERSION: ${{ env.TAGVERSION }}
 
   # Assembling the bundle needs codesign, which only exists on macOS, and an
@@ -148,7 +109,8 @@ jobs:
         if-no-files-found: error
         retention-days: 1
 
-  # Comes back to Ubuntu for the same reason web-publish does.
+  # butler-publish-itchio-action is a Docker action and GitHub only runs those on
+  # Linux, so the finished bundle comes back to Ubuntu to be pushed.
   osx-publish:
 
     runs-on: ubuntu-24.04

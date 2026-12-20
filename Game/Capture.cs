@@ -14,7 +14,7 @@ namespace GameProject {
         public static bool Scheduled => _schedule.Count > 0;
 
         public static void ReadSchedule() {
-#if !BLAZORGL
+#if !BROWSER
             string? spec = Environment.GetEnvironmentVariable("PROJECTCORE_SHOTS");
             if (string.IsNullOrWhiteSpace(spec)) return;
 
@@ -36,7 +36,7 @@ namespace GameProject {
         }
 
         public static void Save(GraphicsDevice gd, string path) {
-#if !BLAZORGL
+#if !BROWSER
             try {
                 int w = gd.PresentationParameters.BackBufferWidth;
                 int h = gd.PresentationParameters.BackBufferHeight;

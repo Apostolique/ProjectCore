@@ -12,7 +12,7 @@ namespace GameProject {
     /// WASM, so there's no JS interop layer to keep in step.
     /// </summary>
     /// <remarks>
-    /// Blazor WASM is single threaded, so nothing here may block. Reads and writes run as
+    /// The browser build is single threaded, so nothing here may block. Reads and writes run as
     /// tasks whose continuations land between frames, and the game loop only ever touches the
     /// two queues. That also means <c>SendAsync</c> can't be called from two places at once,
     /// hence the outbox and its pump rather than sending inline.

@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ProjectCore</title>
+    <link rel="icon" href="./favicon.ico">
+    <style>
+        html,
+        body {
+            margin: 0;
+            background: #000;
+            overscroll-behavior: none;
+        }
+
+        /* `vh` is the viewport with the browser's own bars hidden, so on a phone that isn't in
+           fullscreen the bottom of the canvas would end up behind them and take the hud with
+           it. `dvh` is the part actually on screen. Second, so the pair before it stays the
+           fallback for a browser that doesn't know it. */
+        #monogame-host {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            width: 100dvw;
+            height: 100dvh;
+            overflow: hidden;
+        }
+
+        #canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            border: 0;
+            outline: none;
+            background: #000;
+            touch-action: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        #pc-loading,
+        #pc-error {
+            position: absolute;
+            z-index: 1;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #000;
+            color: #d4d4d8;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            text-align: center;
+        }
+
+        #pc-loading {
+            pointer-events: none;
+            opacity: 1;
+            transition: opacity 250ms ease-out;
+        }
+
+        #pc-error[hidden] {
+            display: none;
+        }
+
+        .pc-loading-made { font-size: 0.85em; }
+        .pc-loading-made img { display: block; width: 9em; margin: 0.5em auto 0; }
+        .pc-loading-text { margin-top: 0.5em; font-size: 1.8em; }
+
+        #pc-error-message { max-width: 32em; margin: 1em; }
+        #pc-error a { color: #d4d4d8; }
+    </style>
+</head>
+<body>
+    <main id="monogame-host">
+        <canvas id="canvas" aria-label="ProjectCore"></canvas>
+        <section id="pc-loading" aria-label="Loading">
+            <div>
+                <div class="pc-loading-made">Made with<a href="https://monogame.net"><img src="mglogo.svg" alt="MonoGame"></a></div>
+                <div class="pc-loading-text" role="status">loading...</div>
+            </div>
+        </section>
+        <section id="pc-error" hidden role="alert">
+            <div>
+                <p id="pc-error-message"></p>
+                <a href="">Reload</a>
+            </div>
+        </section>
+    </main>
+    <noscript><p>ProjectCore requires JavaScript.</p></noscript>
+
+    <script>
+        // itch.io serves every html5 game from one origin, so the key says which game it is.
+        // Renaming the prefix would lose every score players have already saved.
+        const PC_PREFIX = 'projectcore/';
+
+        globalThis.pcRead = function (name)
+        {
+            try { return localStorage.getItem(PC_PREFIX + name); }
+            catch (e) { return null; }
+        };
+
+        globalThis.pcWrite = function (name, text)
+        {
+            try { localStorage.setItem(PC_PREFIX + name, text); }
+            catch (e) { console.error('projectcore: could not save ' + name, e); }
+        };
+
+        // The host sizes the canvas's backing store in device pixels while the element stays
+        // sized in CSS pixels, so the board renders at the screen's real resolution instead of
+        // being magnified from a third of it on a phone. The game keeps laying out in CSS
+        // pixels and scales its view by this.
+        globalThis.pcUiScale = function () { return window.devicePixelRatio || 1; };
+
+        // The host drives `Game.IsActive` off the window's focus and blur events and the page's
+        // visibility, and Apos.Input gates every condition on it, so an inactive game can't
+        // report a press. The pointer position isn't gated, which is why this shows up as taps
+        // that only ever hover instead of as input dying outright.
+        //
+        // In an iframe that state sticks: coming back to a backgrounded itch.io page fires no
+        // focus event on the frame, and the host's visibility check asks `document.hasFocus()`,
+        // which the frame answers no. A pointer arriving is proof the player is on the game
+        // whatever the frame thinks, so the missing focus is synthesized. The host only listens
+        // for the event, so dispatching one is enough.
+        //
+        // Mirrors the host's own flag rather than asking the browser, using the same three
+        // listeners it does.
+        var pcActive = false;
+        window.addEventListener('focus', function () { pcActive = true; });
+        window.addEventListener('blur', function () { pcActive = false; });
+        document.addEventListener('visibilitychange', function ()
+        {
+            pcActive = !document.hidden && document.hasFocus();
+        });
+
+        /// force: dispatch even when the game already reads active. For the rare transitions,
+        /// where a redundant activation is cheaper than staying wrong.
+        function pcEnsureActive(force)
+        {
+            if (document.visibilityState === 'hidden') return;
+            if (pcActive && !force) return;
+            window.dispatchEvent(new Event('focus'));
+        }
+
+        // Deferred, so this lands after the host's own listener for the same event has had its
+        // say.
+        function pcEnsureActiveLater()
+        {
+            setTimeout(function () { pcEnsureActive(true); }, 0);
+        }
+
+        document.addEventListener('visibilitychange', function ()
+        {
+            if (document.visibilityState === 'visible') pcEnsureActiveLater();
+        });
+        window.addEventListener('pageshow', pcEnsureActiveLater);
+        // Entering or leaving fullscreen moves focus without telling the frame about it.
+        document.addEventListener('fullscreenchange', pcEnsureActiveLater);
+        document.addEventListener('webkitfullscreenchange', pcEnsureActiveLater);
+        // Capture, so the game is active before the canvas's own handler queues the contact.
+        // Not forced, so an ordinary tap doesn't raise an activation every time.
+        window.addEventListener('touchstart', function () { pcEnsureActive(false); }, true);
+        window.addEventListener('mousedown', function (e)
+        {
+            pcEnsureActive(false);
+
+            // The middle button pans the camera. A browser answers it with the autoscroll
+            // cursor, and outside fullscreen it scrolls the page under the game along with it.
+            // Canceling the default drops both, and the game still sees the button.
+            if (e.button === 1) e.preventDefault();
+        }, true);
+
+        // Only the keys the browser would act on. Canceling a printable key also cancels the
+        // text it would type, and the lobby reads room codes from that.
+        window.addEventListener('keydown', function (e)
+        {
+            // Space and the arrows scroll the itch.io page around the frame.
+            if (e.key === ' ' || e.key.startsWith('Arrow')) e.preventDefault();
+            // Ctrl with a digit binds a control group here and switches tab in the browser.
+            if ((e.ctrlKey || e.metaKey) && e.key >= '0' && e.key <= '9') e.preventDefault();
+        });
+
+        // Keeps the wheel from scrolling the outer page when the game is embedded in one, like
+        // on itch.io.
+        window.addEventListener('wheel', function (e) { e.preventDefault(); }, { passive: false });
+    </script>
+
+    <script type="module">
+        const loading = document.getElementById('pc-loading');
+        const errorScreen = document.getElementById('pc-error');
+        const errorMessage = document.getElementById('pc-error-message');
+
+        function showError(message)
+        {
+            loading.remove();
+            errorMessage.textContent = message;
+            errorScreen.hidden = false;
+        }
+
+        try
+        {
+            const { start } = await import('./_monogame/monogame-web-host.js');
+            start({
+                root: document.getElementById('monogame-host'),
+                canvas: document.getElementById('canvas'),
+                onFirstFrame: () =>
+                {
+                    loading.style.opacity = '0';
+                    setTimeout(() => loading.remove(), 300);
+                },
+                onError: ({ stage, code, message }) => showError(`${stage}: ${code} - ${message}`)
+            });
+        }
+        catch (error)
+        {
+            showError(error instanceof Error ? error.message : 'ProjectCore could not start.');
+        }
+    </script>
+</body>
+</html>

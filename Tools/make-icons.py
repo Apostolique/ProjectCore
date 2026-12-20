@@ -115,7 +115,7 @@ def main():
     icns = ROOT / "Platforms/DesktopGL/Icon.icns"
     report(icns, write_icns(icns, sizes))
 
-    favicon = ROOT / "Platforms/BlazorGL.KNI/wwwroot/favicon.ico"
+    favicon = ROOT / "Platforms/WebGL2/wwwroot/favicon.ico"
     sizes[256].save(favicon, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
     report(favicon, favicon.stat().st_size)
 

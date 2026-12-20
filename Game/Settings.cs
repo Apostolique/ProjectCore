@@ -82,7 +82,7 @@ namespace GameProject {
 
         static string? ReadText(string name) {
             if (Read != null) return Read(name);
-#if BLAZORGL
+#if BROWSER
             return null;
 #else
             string path = Path(name);
@@ -95,12 +95,12 @@ namespace GameProject {
                 Write(name, text);
                 return;
             }
-#if !BLAZORGL
+#if !BROWSER
             System.IO.File.WriteAllText(Path(name), text);
 #endif
         }
 
-#if !BLAZORGL
+#if !BROWSER
         static string Path(string name) =>
             System.IO.Path.Combine(AppContext.BaseDirectory, name);
 #endif

@@ -242,7 +242,7 @@ namespace GameProject {
         }
 
         static string Dots() {
-            long step = TweenHelper.TotalMS / 400 % 4;
+            long step = (long)TweenHelper.TotalMS / 400 % 4;
             return new string('.', (int)step);
         }
 
